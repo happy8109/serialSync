@@ -451,7 +451,10 @@ export default function ServiceManager() {
 
                                     {/* 透明反代模式：展示已绑定的虚拟端口 */}
                                     {service.mode === 'transparent' && virtualPorts.filter(vp => vp.serviceId === serviceCallId || vp.serviceId === service.id).map(vp => {
-                                        const vpUrl = `${window.location.protocol}//${window.location.hostname}:${vp.port}`;
+                                        const vpHost = (window.location.hostname === 'localhost' || window.location.hostname === '::1')
+                                            ? '127.0.0.1'
+                                            : window.location.hostname;
+                                        const vpUrl = `${window.location.protocol}//${vpHost}:${vp.port}`;
                                         return (
                                             <div key={vp.port} className="bg-blue-500/5 rounded p-2 flex items-center justify-between gap-2 border border-blue-500/20">
                                                 <div className="text-[11px] font-mono text-blue-500 truncate select-all flex items-center gap-1.5">

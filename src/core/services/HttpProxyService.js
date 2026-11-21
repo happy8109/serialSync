@@ -1297,10 +1297,11 @@ class HttpProxyService extends EventEmitter {
             active: false,
             error: null,
             requestCount: 0,
-            server: null
+            server: null,
+            serverV6: null
         };
 
-        const server = http.createServer((req, res) => {
+        const requestHandler = (req, res) => {
             const chunks = [];
             req.on('data', c => chunks.push(c));
             req.on('end', async () => {
@@ -1333,7 +1334,9 @@ class HttpProxyService extends EventEmitter {
                 }
                 res.end(JSON.stringify({ error: err.message }));
             });
-        });
+        };
+
+        const server = http.createServer(requestHandler);
 
         server.on('error', (err) => {
             entry.active = false;
@@ -1350,6 +1353,21 @@ class HttpProxyService extends EventEmitter {
         });
 
         entry.server = server;
+
+        // 兼容 Node 18+ 下 localhost 优先解析为 ::1 的场景，伴随监听 IPv6 回环（禁用 IPv6 时静默忽略）
+        if (entry.host === '0.0.0.0' || entry.host === '127.0.0.1') {
+            try {
+                const serverV6 = http.createServer(requestHandler);
+                serverV6.on('error', () => {
+                    entry.serverV6 = null;
+                });
+                serverV6.listen(portNum, '::1', () => {
+                    this.logger.debug(`[VirtualPort] Companion IPv6 loopback listening http://[::1]:${portNum} -> ${serviceId}`);
+                });
+                entry.serverV6 = serverV6;
+            } catch (e) { /* ignore when IPv6 is unavailable */ }
+        }
+
         this.virtualPorts.set(portNum, entry);
 
         if (persist) {
@@ -1365,6 +1383,11 @@ class HttpProxyService extends EventEmitter {
             if (entry.server) {
                 try {
                     entry.server.close();
+                } catch (e) { /* ignore */ }
+            }
+            if (entry.serverV6) {
+                try {
+                    entry.serverV6.close();
                 } catch (e) { /* ignore */ }
             }
             this.virtualPorts.delete(portNum);
