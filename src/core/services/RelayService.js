@@ -160,6 +160,36 @@ class RelayService extends EventEmitter {
     }
 
     /**
+     * 归一化 LAN 对端 URL（兼容裸 IP 或 host:port 输入，自动补全 ws:// 与 :3003/relay）
+     * @param {string} rawUrl
+     * @returns {string|null}
+     */
+    _normalizePeerUrl(rawUrl) {
+        if (typeof rawUrl !== 'string') return null;
+        let url = rawUrl.trim();
+        if (!url) return null;
+
+        if (!/^wss?:\/\//i.test(url)) {
+            url = `ws://${url}`;
+        }
+
+        try {
+            const parsed = new URL(url);
+            if (!parsed.hostname) return null;
+            if (!parsed.port) {
+                parsed.port = String(this.localHttpPort || 3003);
+            }
+            if (!parsed.pathname || parsed.pathname === '/') {
+                parsed.pathname = '/relay';
+            }
+            return parsed.toString();
+        } catch (err) {
+            relayLogger.warn(`[中继] 忽略无效的 Peer 地址: ${rawUrl}`);
+            return null;
+        }
+    }
+
+    /**
      * 设置 LAN 对端地址列表 (支持多 Peer) 并启动连接
      * @param {string|string[]} urls - 单个 URL 或 URL 数组
      */
@@ -171,7 +201,9 @@ class RelayService extends EventEmitter {
             urls = [urls];
         }
 
-        const validUrls = urls.filter(u => typeof u === 'string' && u.startsWith('ws'));
+        const validUrls = [...new Set(
+            urls.map(u => this._normalizePeerUrl(u)).filter(Boolean)
+        )];
         this.peerUrls = validUrls;
 
         // 停止不再需要的对端连接
@@ -405,12 +437,14 @@ class RelayService extends EventEmitter {
     _onPeerDisconnected(peerEntry) {
         relayLogger.warn(`[中继] 对端连接注销: ${peerEntry.id} (node=${peerEntry.identity ? peerEntry.identity.nodeName : 'unknown'})`);
 
-        // 从 RouteEngine 注销链路
-        if (this.routeEngine && peerEntry.linkId) {
-            this.routeEngine.unregisterLink(peerEntry.linkId);
+        // 仅当当前映射仍指向同一 peerEntry 时才注销链路，避免重连竞态下误删新连接
+        const current = this.peers.get(peerEntry.id);
+        if (current === peerEntry) {
+            if (this.routeEngine && peerEntry.linkId) {
+                this.routeEngine.unregisterLink(peerEntry.linkId);
+            }
+            this.peers.delete(peerEntry.id);
         }
-
-        this.peers.delete(peerEntry.id);
         this.emit('relay_status', this.getStatus());
     }
 
@@ -494,6 +528,7 @@ class RelayService extends EventEmitter {
                         },
                         isReady: () => peerEntry && peerEntry.ws && peerEntry.ws.readyState === WebSocket.OPEN
                     });
+                    this.emit('peer_ready', { linkId, identity: data });
                 }
                 break;
 

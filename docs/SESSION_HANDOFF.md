@@ -5,14 +5,24 @@
 ---
 
 ## 📌 当前进行中任务基准 (Active Context)
-- **当前核心主线**：HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）与无重名冲突多网路由架构落地
-- **当前版本基准**：`3.0.9`
+- **当前核心主线**：HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）与多网路由/服务分组呈现优化
+- **当前版本基准**：`3.0.10`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性优化：LAN 中继地址归一化、跨网发现联动与远程服务按节点分组展示 (v3.0.10)]
+- **改造概述**：
+  - **LAN 中继建连与链路稳定性加固（[RelayService.js](file:///e:/nodejs/serialSync/src/core/services/RelayService.js) & [AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)）**：
+    - 新增 `_normalizePeerUrl` 并在 `setPeers` 中调用，兼容裸 IP / `host:port` 输入并自动补全为 `ws://<host>:3003/relay`（去重），避免配置格式不完整被静默过滤导致 LAN 中继未建连；
+    - 在 `_onPeerDisconnected` 中校验 `this.peers.get(peerEntry.id) === peerEntry`，防止重连竞态下旧连接关闭误删新连接的 `RouteEngine` 链路；
+    - 在 `handshake` 注册 `lan:${linkKey}` 后触发 `peer_ready` 事件，由 `AppController` 延迟 500ms 自动广播本地服务与服务发现请求，打通 LAN 建连后的跨网服务同步。
+  - **前端设置归一化与远程服务按节点分组（[SettingsModal.jsx](file:///e:/nodejs/serialSync/src/web/src/features/settings/SettingsModal.jsx) & [ServiceManager.jsx](file:///e:/nodejs/serialSync/src/web/src/features/api-forwarder/ServiceManager.jsx)）**：
+    - 在设置弹窗抽取 `handleAddPeer`，添加对端时即时归一化为 `ws://host:port/relay`；
+    - 在服务管理面板按 `nodeId` 对远程服务聚合分组并稳定排序，支持可折叠分组头、节点标识与服务计数展示，同时将复制/调用反馈标识对齐为 `serviceCallId`。
 
 ### [阶段性收尾：统一 `RouteEngine` 聊天文件分块拉取、清理旧版 Gateway 与 UI/链路防冲突加固 (v3.0.9)]
 - **改造概述**：
@@ -75,6 +85,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-11-23 | 3.0.10 | feat | 修复 LAN 中继裸 IP 过滤与断线竞态，补齐 peer_ready 跨网服务发现联动，实现远程服务按节点分组折叠展示 |
 | 2026-11-19 | 3.0.9 | feat | 统一 RouteEngine 聊天文件分块拉取协议（0x50-0x53），清理旧版 gateway 逻辑，加固节点重名链路隔离与 UI/日志体验 |
 | 2026-11-19 | 3.0.8 | feat | 落地聊天文件 MD5 按需拉取、沿途分站仓库与 Singleflight 并发合并、IP-用户名对照表及透明反代测试源服务 |
 | 2026-11-19 | 3.0.7 | feat | 重构 HTTP/1.1 通用透明反代（Virtual Port、Binary-Safe 透传、zlib 压缩）与网络域自动派生，固化 v4 开发方案文档 |

@@ -294,6 +294,13 @@ class AppController extends EventEmitter {
             this.emit('status', this.getStatus());
         });
 
+        this.relayService.on('peer_ready', () => {
+            setTimeout(() => {
+                this.httpProxyService.broadcastLocalServices();
+                this.httpProxyService.broadcastDiscovery();
+            }, 500);
+        });
+
         // 监听文件传输事件
         this.fileTransferService.on('progress', (data) => {
             this.emit('progress', data);

@@ -150,6 +150,24 @@ const SettingsModal = ({ isOpen, onClose }) => {
     });
     const [newPeerUrl, setNewPeerUrl] = useState('');
 
+    const handleAddPeer = () => {
+        const raw = newPeerUrl.trim();
+        if (!raw) return;
+        let normalized = /^wss?:\/\//i.test(raw) ? raw : `ws://${raw}`;
+        try {
+            const u = new URL(normalized);
+            if (!u.port) u.port = '3003';
+            if (!u.pathname || u.pathname === '/') u.pathname = '/relay';
+            normalized = u.toString();
+        } catch (_) { /* keep raw if unparseable */ }
+        if (!relayConfig.peers.includes(normalized)) {
+            setRelayConfig({
+                peers: [...relayConfig.peers, normalized]
+            });
+        }
+        setNewPeerUrl('');
+    };
+
     // IP <-> 用户名对照表状态
     const [ipUsers, setIpUsers] = useState({});
     const [currentClientIp, setCurrentClientIp] = useState('');
@@ -768,27 +786,15 @@ const SettingsModal = ({ isOpen, onClose }) => {
                                         onKeyDown={(e) => {
                                             if (e.key === 'Enter') {
                                                 e.preventDefault();
-                                                if (newPeerUrl.trim()) {
-                                                    setRelayConfig({
-                                                        peers: [...relayConfig.peers, newPeerUrl.trim()]
-                                                    });
-                                                    setNewPeerUrl('');
-                                                }
+                                                handleAddPeer();
                                             }
                                         }}
                                         className="flex-1 px-3 py-1.5 rounded-md border border-input bg-background text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary"
-                                        placeholder="ws://192.168.x.x:3003/relay"
+                                        placeholder="ws://192.168.x.x:3003/relay (可直接输入 IP)"
                                     />
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            if (newPeerUrl.trim()) {
-                                                setRelayConfig({
-                                                    peers: [...relayConfig.peers, newPeerUrl.trim()]
-                                                });
-                                                setNewPeerUrl('');
-                                            }
-                                        }}
+                                        onClick={handleAddPeer}
                                         disabled={!newPeerUrl.trim()}
                                         className="px-3 py-1.5 bg-primary text-primary-foreground rounded-md text-xs font-medium hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1"
                                     >

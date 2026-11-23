@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Globe, RefreshCw, Server, Play, Activity, Database, ArrowRight, Plus, Copy, Check, Trash2, Edit2, Link2, Square } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Globe, RefreshCw, Server, Play, Activity, Database, ArrowRight, Plus, Copy, Check, Trash2, Edit2, Link2, Square, ChevronDown, ChevronRight } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 import useAppStore from '../../store/appStore';
@@ -33,6 +33,33 @@ export default function ServiceManager() {
     // Virtual Ports State
     const [virtualPorts, setVirtualPorts] = useState([]);
     const [bindModal, setBindModal] = useState(null); // { serviceId, port, error }
+
+    // Remote Service Group Collapse State
+    const [collapsedGroups, setCollapsedGroups] = useState({});
+
+    const toggleGroup = (groupKey) => {
+        setCollapsedGroups(prev => ({ ...prev, [groupKey]: !prev[groupKey] }));
+    };
+
+    const groupedRemoteServices = useMemo(() => {
+        const groups = new Map();
+        for (const service of remoteServices) {
+            const key = service.nodeId || service.targetNode || service.nodeName;
+            if (!groups.has(key)) {
+                groups.set(key, {
+                    key,
+                    nodeName: service.nodeName,
+                    nodeId: service.nodeId || '',
+                    services: []
+                });
+            }
+            groups.get(key).services.push(service);
+        }
+        return Array.from(groups.values()).sort((a, b) => {
+            const cmp = a.nodeName.localeCompare(b.nodeName, undefined, { sensitivity: 'base' });
+            return cmp !== 0 ? cmp : a.key.localeCompare(b.key);
+        });
+    }, [remoteServices]);
 
     const getNextAvailablePort = (basePort = 18080) => {
         const used = new Set(virtualPorts.map(v => Number(v.port)));
@@ -387,121 +414,149 @@ export default function ServiceManager() {
                         <span className="ml-auto text-xs bg-muted px-2 py-0.5 rounded-full">{remoteServices.length}</span>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3">
+                    <div className="space-y-4">
                         {remoteServices.length === 0 && (
                             <div className="text-center py-8 text-muted-foreground text-sm bg-card/30 rounded-lg border border-border/50 border-dashed">
                                 点击上方 "服务发现" 获取远程设备服务列表。
                             </div>
                         )}
-                        {remoteServices.map(service => {
-                            const proxyUrl = getProxyUrl(service);
-                            const serviceCallId = service.globalId || service.id;
+                        {groupedRemoteServices.map(group => {
+                            const isCollapsed = !!collapsedGroups[group.key];
                             return (
-                                <div key={serviceCallId} className="bg-card border border-border/50 rounded-lg p-3 hover:border-orange-500/30 transition-colors flex flex-col gap-3">
-                                    <div className="flex justify-between items-start">
-                                        <div>
-                                            <div className="font-medium flex items-center gap-2 text-foreground flex-wrap">
-                                                {service.enabled ? (
-                                                    service.status === 'offline' ?
-                                                        <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]" title="远程服务异常"></span> :
-                                                        service.status === 'online' ?
-                                                            <span className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]" title="远程服务正常"></span> :
-                                                            <span className="w-2 h-2 rounded-full bg-yellow-500" title="状态未知"></span>
-                                                ) : (
-                                                    <span className="w-2 h-2 rounded-full bg-muted-foreground/50 border border-muted-foreground" title="远程服务已禁用"></span>
-                                                )}
-                                                {service.name || service.id}
-                                                {service.mode === 'transparent' ? (
-                                                    <span className="ml-1 text-[10px] bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded-full text-blue-500 tracking-tighter">透明反代</span>
-                                                ) : (
-                                                    <span className="ml-1 text-[10px] bg-muted border border-border/50 px-1.5 py-0.5 rounded text-muted-foreground font-medium">{service.method || 'GET'}</span>
-                                                )}
-                                                {(service.nodeName || service.network) && (
-                                                    <span className="ml-1 text-[10px] bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded-full text-blue-500 font-mono">
-                                                        @{service.nodeName || service.network}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="text-xs text-muted-foreground mt-0.5">{service.description || '暂无描述'}</div>
-                                        </div>
-                                        <div className="flex gap-1.5">
-                                            {service.mode === 'transparent' && (
-                                                <button
-                                                    onClick={() => setBindModal({ serviceId: serviceCallId, port: getNextAvailablePort(18080), error: '' })}
-                                                    className="px-2 py-1 bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 rounded-md transition-colors text-xs flex items-center gap-1"
-                                                    title="绑定本地独立虚拟端口 (类似 Nginx proxy_pass)"
-                                                >
-                                                    <Link2 size={13} />
-                                                    绑定端口
-                                                </button>
-                                            )}
-                                            <button
-                                                onClick={() => handleCallService(serviceCallId)}
-                                                disabled={callingServiceId === serviceCallId}
-                                                className="p-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-md transition-colors disabled:opacity-50"
-                                                title="快速测试调用"
-                                            >
-                                                {callingServiceId === serviceCallId ?
-                                                    <Activity size={16} className="animate-spin" /> :
-                                                    <Play size={16} fill="currentColor" />
-                                                }
-                                            </button>
-                                        </div>
-                                    </div>
+                                <div key={group.key} className="border border-border/50 rounded-lg bg-card/40 overflow-hidden">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleGroup(group.key)}
+                                        className="w-full px-3 py-2 flex items-center gap-2 bg-muted/40 hover:bg-muted/60 transition-colors text-left"
+                                    >
+                                        {isCollapsed ? (
+                                            <ChevronRight size={14} className="text-muted-foreground shrink-0" />
+                                        ) : (
+                                            <ChevronDown size={14} className="text-muted-foreground shrink-0" />
+                                        )}
+                                        <Server size={14} className="text-blue-500 shrink-0" />
+                                        <span className="text-xs font-semibold text-foreground">{group.nodeName}</span>
+                                        {group.nodeId && (
+                                            <span className="text-[10px] font-mono text-muted-foreground bg-background/60 px-1.5 py-0.5 rounded border border-border/40">
+                                                {group.nodeId}
+                                            </span>
+                                        )}
+                                        <span className="ml-auto text-[11px] text-muted-foreground bg-background/60 px-2 py-0.5 rounded-full border border-border/40">
+                                            {group.services.length}
+                                        </span>
+                                    </button>
 
-                                    {/* 透明反代模式：展示已绑定的虚拟端口 */}
-                                    {service.mode === 'transparent' && virtualPorts.filter(vp => vp.serviceId === serviceCallId || vp.serviceId === service.id).map(vp => {
-                                        const vpHost = (window.location.hostname === 'localhost' || window.location.hostname === '::1')
-                                            ? '127.0.0.1'
-                                            : window.location.hostname;
-                                        const vpUrl = `${window.location.protocol}//${vpHost}:${vp.port}`;
-                                        return (
-                                            <div key={vp.port} className="bg-blue-500/5 rounded p-2 flex items-center justify-between gap-2 border border-blue-500/20">
-                                                <div className="text-[11px] font-mono text-blue-500 truncate select-all flex items-center gap-1.5">
-                                                    <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", vp.active ? "bg-green-500" : "bg-red-500")} />
-                                                    <span>虚拟端口: {vpUrl}</span>
-                                                    {vp.error && <span className="text-red-500 text-[10px]">({vp.error})</span>}
-                                                </div>
-                                                <div className="flex items-center gap-1.5 shrink-0">
-                                                    <button
-                                                        onClick={() => copyToClipboard(vpUrl, `vp-${vp.port}`)}
-                                                        className="text-muted-foreground hover:text-foreground"
-                                                        title="复制虚拟端口地址"
-                                                    >
-                                                        {copiedId === `vp-${vp.port}` ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleStopVirtualPort(vp.port)}
-                                                        className="text-muted-foreground hover:text-red-500"
-                                                        title="停止并解绑端口"
-                                                    >
-                                                        <Square size={12} fill="currentColor" />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                    {!isCollapsed && (
+                                        <div className="p-2.5 grid grid-cols-1 gap-2.5">
+                                            {group.services.map(service => {
+                                                const proxyUrl = getProxyUrl(service);
+                                                const serviceCallId = service.globalId || service.id;
+                                                return (
+                                                    <div key={serviceCallId} className="bg-card border border-border/50 rounded-lg p-3 hover:border-orange-500/30 transition-colors flex flex-col gap-3">
+                                                        <div className="flex justify-between items-start">
+                                                            <div>
+                                                                <div className="font-medium flex items-center gap-2 text-foreground flex-wrap">
+                                                                    {service.enabled ? (
+                                                                        service.status === 'offline' ?
+                                                                            <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]" title="远程服务异常"></span> :
+                                                                            service.status === 'online' ?
+                                                                                <span className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]" title="远程服务正常"></span> :
+                                                                                <span className="w-2 h-2 rounded-full bg-yellow-500" title="状态未知"></span>
+                                                                    ) : (
+                                                                        <span className="w-2 h-2 rounded-full bg-muted-foreground/50 border border-muted-foreground" title="远程服务已禁用"></span>
+                                                                    )}
+                                                                    {service.name || service.id}
+                                                                    {service.mode === 'transparent' ? (
+                                                                        <span className="ml-1 text-[10px] bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded-full text-blue-500 tracking-tighter">透明反代</span>
+                                                                    ) : (
+                                                                        <span className="ml-1 text-[10px] bg-muted border border-border/50 px-1.5 py-0.5 rounded text-muted-foreground font-medium">{service.method || 'GET'}</span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-xs text-muted-foreground mt-0.5">{service.description || '暂无描述'}</div>
+                                                            </div>
+                                                            <div className="flex gap-1.5">
+                                                                {service.mode === 'transparent' && (
+                                                                    <button
+                                                                        onClick={() => setBindModal({ serviceId: serviceCallId, port: getNextAvailablePort(18080), error: '' })}
+                                                                        className="px-2 py-1 bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 rounded-md transition-colors text-xs flex items-center gap-1"
+                                                                        title="绑定本地独立虚拟端口 (类似 Nginx proxy_pass)"
+                                                                    >
+                                                                        <Link2 size={13} />
+                                                                        绑定端口
+                                                                    </button>
+                                                                )}
+                                                                <button
+                                                                    onClick={() => handleCallService(serviceCallId)}
+                                                                    disabled={callingServiceId === serviceCallId}
+                                                                    className="p-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-md transition-colors disabled:opacity-50"
+                                                                    title="快速测试调用"
+                                                                >
+                                                                    {callingServiceId === serviceCallId ?
+                                                                        <Activity size={16} className="animate-spin" /> :
+                                                                        <Play size={16} fill="currentColor" />
+                                                                    }
+                                                                </button>
+                                                            </div>
+                                                        </div>
 
-                                    {/* 精确路由模式：展示快捷代理 URL */}
-                                    {service.mode !== 'transparent' && (
-                                        <div className="bg-muted/30 rounded p-2 flex items-center justify-between gap-2 border border-border/30">
-                                            <div className="text-[10px] font-mono text-muted-foreground truncate select-all">
-                                                <span className="text-orange-500/70 font-semibold mr-1">代理地址:</span>
-                                                {proxyUrl}
-                                            </div>
-                                            <button
-                                                onClick={() => copyToClipboard(proxyUrl, service.id)}
-                                                className="text-muted-foreground hover:text-foreground shrink-0"
-                                                title="复制代理 URL"
-                                            >
-                                                {copiedId === service.id ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
-                                            </button>
-                                        </div>
-                                    )}
+                                                        {/* 透明反代模式：展示已绑定的虚拟端口 */}
+                                                        {service.mode === 'transparent' && virtualPorts.filter(vp => vp.serviceId === serviceCallId || vp.serviceId === service.id).map(vp => {
+                                                            const vpHost = (window.location.hostname === 'localhost' || window.location.hostname === '::1')
+                                                                ? '127.0.0.1'
+                                                                : window.location.hostname;
+                                                            const vpUrl = `${window.location.protocol}//${vpHost}:${vp.port}`;
+                                                            return (
+                                                                <div key={vp.port} className="bg-blue-500/5 rounded p-2 flex items-center justify-between gap-2 border border-blue-500/20">
+                                                                    <div className="text-[11px] font-mono text-blue-500 truncate select-all flex items-center gap-1.5">
+                                                                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", vp.active ? "bg-green-500" : "bg-red-500")} />
+                                                                        <span>虚拟端口: {vpUrl}</span>
+                                                                        {vp.error && <span className="text-red-500 text-[10px]">({vp.error})</span>}
+                                                                    </div>
+                                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                                        <button
+                                                                            onClick={() => copyToClipboard(vpUrl, `vp-${vp.port}`)}
+                                                                            className="text-muted-foreground hover:text-foreground"
+                                                                            title="复制虚拟端口地址"
+                                                                        >
+                                                                            {copiedId === `vp-${vp.port}` ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => handleStopVirtualPort(vp.port)}
+                                                                            className="text-muted-foreground hover:text-red-500"
+                                                                            title="停止并解绑端口"
+                                                                        >
+                                                                            <Square size={12} fill="currentColor" />
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
 
-                                    {callingServiceId === service.id && (
-                                        <div className="text-xs text-blue-500 animate-pulse mt-0 flex items-center gap-1">
-                                            <Activity size={12} /> 正在调用远程服务...
+                                                        {/* 精确路由模式：展示快捷代理 URL */}
+                                                        {service.mode !== 'transparent' && (
+                                                            <div className="bg-muted/30 rounded p-2 flex items-center justify-between gap-2 border border-border/30">
+                                                                <div className="text-[10px] font-mono text-muted-foreground truncate select-all">
+                                                                    <span className="text-orange-500/70 font-semibold mr-1">代理地址:</span>
+                                                                    {proxyUrl}
+                                                                </div>
+                                                                <button
+                                                                    onClick={() => copyToClipboard(proxyUrl, serviceCallId)}
+                                                                    className="text-muted-foreground hover:text-foreground shrink-0"
+                                                                    title="复制代理 URL"
+                                                                >
+                                                                    {copiedId === serviceCallId ? <Check size={14} className="text-green-500" /> : <Copy size={14} />}
+                                                                </button>
+                                                            </div>
+                                                        )}
+
+                                                        {callingServiceId === serviceCallId && (
+                                                            <div className="text-xs text-blue-500 animate-pulse mt-0 flex items-center gap-1">
+                                                                <Activity size={12} /> 正在调用远程服务...
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
                                         </div>
                                     )}
                                 </div>
