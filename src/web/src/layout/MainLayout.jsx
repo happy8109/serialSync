@@ -21,7 +21,7 @@ const MainLayout = ({ children }) => {
     let statusLabel = 'DISCONNECTED';
     let baudLabel = 'Disconnected';
     if (isConnected && linkReady) {
-        statusLabel = port;
+        statusLabel = relayReady ? `${port} · LAN 中继在线` : port;
         baudLabel = baudRate ? `${baudRate} bps` : '-- bps';
     } else if (relayReady) {
         statusLabel = 'LAN 中继在线';
