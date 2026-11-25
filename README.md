@@ -1,21 +1,21 @@
-# SerialSync - 串口通信与文件同步工具 (v3.0.2)
+# SerialSync - 串口通信与多网协同工具 (v3.0.10)
 
-![Version](https://img.shields.io/badge/version-3.0.2-blue.svg)
+![Version](https://img.shields.io/badge/version-3.0.10-blue.svg)
 ![Node](https://img.shields.io/badge/node-%3E%3D16.0.0-green.svg)
 ![Platform](https://img.shields.io/badge/platform-windows%20%7C%20linux%20%7C%20kylin-orange.svg)
 
-SerialSync 是一个基于 Node.js 的现代化串口通信与文件同步工具，专为工业现场、隔离网络及串口调试场景设计。
+SerialSync 是一个基于 Node.js 的现代化串口通信、多网路由与文件同步工具，专为工业现场、隔离网络及串口调试场景设计。
 
 ## ✨ 核心特性
 
-- **高可靠传输**：采用 **COBS** 衬垫编码与 **CRC-16** 校验，彻底消除粘包与数据溢出。支持 **ARQ 可靠传输层** 自动重传，帧丢失率接近零。
-- **热重启自愈**：PING 帧携带 Session ID，单端重启后自动检测并重置 ARQ 状态机，秒级恢复双通。
+- **高可靠传输与热重启自愈**：采用 **COBS** 衬垫编码与 **CRC-16** 校验消除粘包与数据溢出，结合 **ARQ 可靠传输层** 与 `PING` Session ID 检测实现单端重启秒级自愈。
+- **多网路由与 LAN 中继**：内置 `RouteEngine` 多网路由引擎、8 位不可变物理真 ID（`nodeId`）寻址与 LAN WebSocket 中继总线（`RelayService`），支持串口与局域网混合组网。
 - **现代化 Web UI**：
   - **50/50 布局**：聊天区域与工具/同步面板等宽显示，视野更均衡。
-  - **实时任务流**：四列日志展示（System, File, API, Sync），支持独立滚动与像素级对齐。
-- **API 转发 (Gateway)**：支持透明代理，通过串口远程调用对端的 HTTP 服务。
-- **文件同步 (Sync)**：支持局域网/串口双模式同步，具备智能冲突检测。
-- **断点续传**：基于单重传块的选择性重传机制，支持大文件高效稳定传输。
+  - **实时任务流**：四列日志展示（`System`, `File Transfer`, `API Proxy`, `File Sync`），支持独立滚动与像素级对齐。
+- **HTTP API 代理与透明反代**：统一支持 **`transparent`（透明反代 / 本地虚拟端口 Virtual Port）** 与 **`exact`（精确路由）** 两种模式，支持远程服务按节点分组展示、Binary-Safe 透传与 `zlib` 自动压缩。
+- **文件传输与同步**：聊天文件支持基于 MD5 的按需分块拉取（`0x50–0x53`）、沿途分站仓库缓存与 Singleflight 并发合并；文件同步支持局域网/串口双模式及断点续传。
+- **TCP 端口转发隧道**：支持跨串口/跨网 TCP 端口映射转发（`TunnelService`）。
 - **系统热重启**：Web UI 支持修改端口配置并一键重启，跨平台进程树清理。
 
 ## 🚀 快速开始
@@ -30,6 +30,16 @@ SerialSync 是一个基于 Node.js 的现代化串口通信与文件同步工具
 # 安装所有依赖 (含自动执行前端安装)
 npm install
 ```
+
+### Linux (Debian 13) 串口权限授权
+在 Debian 13 等 Linux 系统中，普通用户默认无权访问 `/dev/ttyUSB*`、`/dev/ttyACM*`、`/dev/ttyS*` 等串口设备（归属 `dialout` 组）。新部署时可运行脚本一键为当前用户授权：
+```bash
+chmod +x scripts/grant-serial-permission.sh
+./scripts/grant-serial-permission.sh
+# 或为指定用户授权：./scripts/grant-serial-permission.sh <用户名>
+```
+> [!IMPORTANT]
+> 授权后需**重新登录**（或重启系统）使组权限全局生效；若仅在当前终端临时验证，可执行 `newgrp dialout`。
 
 ### 模式一：开发模式 (日常开发调试)
 后端 + Vite 前端热更新，改代码即时生效。
@@ -71,11 +81,14 @@ npm run clean    # 杀掉 Node 进程并清理 node_modules
 serial-sync/
 ├── config/             # 系统配置文件
 ├── docs/               # 详细手册与设计文档
-├── scripts/            # 工具脚本 (含 clean.ps1)
+├── scripts/            # 工具脚本 (含 clean.js、clean.ps1、grant-serial-permission.sh、test-source-server.js 等)
 ├── src/
-│   ├── core/           # 传输协议核心 (PacketCodec, ReliableLink, Scheduler)
+│   ├── core/           # 核心协议与业务引擎 (interface, router, services, transport)
 │   ├── server/         # API Server 逻辑 (Express & WebSocket)
+│   ├── utils/          # 公共工具函数 (文件 MD5 校验等)
 │   ├── web/            # React 前端代码 (Vite & TailwindCSS)
+│   ├── cli.js          # 命令行交互入口
+│   ├── index.js        # 核心服务入口
 │   └── launcher.js     # 开发模式多进程启动器
 ├── ecosystem.config.js # PM2 生产部署配置
 └── package.json        # 项目配置与自动化钩子
