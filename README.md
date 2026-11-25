@@ -30,6 +30,8 @@ SerialSync 是一个基于 Node.js 的现代化串口通信、多网路由与文
 # 安装所有依赖 (含自动执行前端安装)
 npm install
 ```
+> [!NOTE]
+> 首次启动时若缺少 `config/default.json`，系统会自动从 `config/default.json.example` 复制初始化；也可在启动前手动复制并按需修改串口等配置。
 
 ### Linux (Debian 13) 串口权限授权
 在 Debian 13 等 Linux 系统中，普通用户默认无权访问 `/dev/ttyUSB*`、`/dev/ttyACM*`、`/dev/ttyS*` 等串口设备（归属 `dialout` 组）。新部署时可运行脚本一键为当前用户授权：

@@ -5,21 +5,33 @@ import { cn } from '../lib/utils';
 import SettingsModal from '../features/settings/SettingsModal';
 
 const MainLayout = ({ children }) => {
-    const { isConnected, linkReady, port, baudRate, stats, config } = useAppStore();
+    const { isConnected, linkReady, port, baudRate, stats, config, relayStatus } = useAppStore();
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-    // 三态指示器: 绿(linkReady) / 橙(串口连接但对端离线) / 红(串口断开)
-    const indicatorClass = isConnected
-        ? (linkReady
-            ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]"
-            : "bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.4)]")
-        : "bg-red-500";
-    const statusLabel = isConnected
-        ? (linkReady ? port : `${port} (等待对端)`)
-        : 'DISCONNECTED';
-    const baudLabel = isConnected
-        ? (baudRate ? `${baudRate} bps` : '-- bps')
-        : 'Disconnected';
+    const relayReady = Boolean(relayStatus?.relayReady);
+    const isOnline = linkReady || relayReady;
+
+    // 三态指示器: 绿(串口或LAN对端就绪) / 橙(仅串口打开但无任何对端在线) / 红(完全离线)
+    const indicatorClass = isOnline
+        ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]"
+        : (isConnected
+            ? "bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.4)]"
+            : "bg-red-500");
+
+    let statusLabel = 'DISCONNECTED';
+    let baudLabel = 'Disconnected';
+    if (isConnected && linkReady) {
+        statusLabel = port;
+        baudLabel = baudRate ? `${baudRate} bps` : '-- bps';
+    } else if (relayReady) {
+        statusLabel = 'LAN 中继在线';
+        baudLabel = isConnected
+            ? `${port} · ${baudRate ? `${baudRate} bps` : '-- bps'}`
+            : '无串口';
+    } else if (isConnected) {
+        statusLabel = `${port} (等待对端)`;
+        baudLabel = baudRate ? `${baudRate} bps` : '-- bps';
+    }
 
     return (
         <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">

@@ -5,6 +5,9 @@
  * 如果不指定 PORT，将使用配置文件中的默认端口
  */
 
+const { ensureDefaultConfig } = require('./utils/configUtils');
+ensureDefaultConfig();
+
 const readline = require('readline');
 const AppController = require('./core/interface/AppController');
 const config = require('config');

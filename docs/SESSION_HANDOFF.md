@@ -6,13 +6,18 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）与多网路由/服务分组呈现优化
-- **当前版本基准**：`3.0.10`
+- **当前版本基准**：`3.0.11`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性修复：首次部署配置自动初始化与多网连接状态指示修复 (v3.0.11)]
+- **改造概述**：
+  - **首次部署配置自动初始化（[configUtils.js](file:///e:/nodejs/serialSync/src/utils/configUtils.js)、[server/index.js](file:///e:/nodejs/serialSync/src/server/index.js)、[cli.js](file:///e:/nodejs/serialSync/src/cli.js)）**：新增 `ensureDefaultConfig()` 工具函数，在 `node-config` 加载前检测 `config/default.json` 是否存在，缺失时自动从 `config/default.json.example` 复制初始化，彻底解决生产/PM2 部署因缺少配置文件导致工作进程崩溃及看门狗无限重启的问题；同步清理 [default.json.example](file:///e:/nodejs/serialSync/config/default.json.example) 中的示例服务、个人桌面路径与示例隧道，确保初始化状态干净。
+  - **多网连接状态指示修复（[appStore.js](file:///e:/nodejs/serialSync/src/web/src/store/appStore.js)、[MainLayout.jsx](file:///e:/nodejs/serialSync/src/web/src/layout/MainLayout.jsx)）**：在前端状态库同步 `relayStatus`，并在顶栏右上角状态指示器中综合判断串口 `linkReady` 与局域网中继 `relayStatus.relayReady`，修复仅通过 LAN 中继通信、串口无对端时仍显示橙灯 `(等待对端)` 的问题。
 
 ### [阶段性优化：LAN 中继地址归一化、跨网发现联动与远程服务按节点分组展示 (v3.0.10)]
 - **改造概述**：
@@ -85,6 +90,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-11-25 | 3.0.11 | fix | 新增 config/default.json 启动自动初始化并清理配置模板，修复 LAN 中继在线时右上角状态误显等待对端的问题 |
 | 2026-11-25 | 3.0.10 | chore | 新增 Debian 13 串口授权脚本、更新 README 至 v3.0.10 现状并清理过时文件 |
 | 2026-11-23 | 3.0.10 | feat | 修复 LAN 中继裸 IP 过滤与断线竞态，补齐 peer_ready 跨网服务发现联动，实现远程服务按节点分组折叠展示 |
 | 2026-11-19 | 3.0.9 | feat | 统一 RouteEngine 聊天文件分块拉取协议（0x50-0x53），清理旧版 gateway 逻辑，加固节点重名链路隔离与 UI/日志体验 |

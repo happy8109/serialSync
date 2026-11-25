@@ -64,29 +64,6 @@
         "enabled": true,
         "headers": {},
         "params": {}
-      },
-      "ollama_api": {
-        "name": "Ollama LLM",
-        "description": "Ollama Transparent Proxy",
-        "version": "1.0",
-        "endpoint": "http://localhost:11434",
-        "mode": "transparent",
-        "timeout": 60000,
-        "enabled": true,
-        "headers": {},
-        "params": {}
-      },
-      "execute": {
-        "name": "RSE",
-        "description": "",
-        "version": "1.0",
-        "endpoint": "http://localhost:3000/api/bridge/execute",
-        "mode": "exact",
-        "method": "POST",
-        "timeout": 10000,
-        "enabled": true,
-        "headers": {},
-        "params": {}
       }
     },
     "virtualPorts": []
@@ -97,23 +74,7 @@
   "web": {
     "port": 5173
   },
-  "syncTasks": [
-    {
-      "id": "task_1769660604398",
-      "name": "test",
-      "description": "测试",
-      "shareId": "CTR0YWN6",
-      "frequency": "1m",
-      "direction": "localToRemote",
-      "enabled": false,
-      "entries": [
-        {
-          "name": "Default",
-          "localPath": "C:\\Users\\Office\\Desktop\\test"
-        }
-      ]
-    }
-  ],
+  "syncTasks": [],
   "tunnel": {
     "enabled": true,
     "allowRemoteTunnel": true,
@@ -122,16 +83,6 @@
       "127.0.0.1:23",
       "127.0.0.1:3389"
     ],
-    "clientTunnels": [
-      {
-        "id": "ssh_node_c",
-        "localPort": 2222,
-        "localHost": "127.0.0.1",
-        "targetNode": "C-Network/Node-C",
-        "targetHost": "127.0.0.1",
-        "targetPort": 22,
-        "description": "Cross-network SSH port forwarding to Node-C"
-      }
-    ]
+    "clientTunnels": []
   }
 }

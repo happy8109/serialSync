@@ -6,6 +6,9 @@
  * 收到退出信号后等待端口释放再重新孵化，解决 EADDRINUSE 问题。
  */
 
+const { ensureDefaultConfig } = require('../utils/configUtils');
+ensureDefaultConfig();
+
 // --production 标志：自动设置 NODE_ENV
 if (process.argv.includes('--production')) {
     process.env.NODE_ENV = 'production';
