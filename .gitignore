@@ -52,5 +52,6 @@ received_files/
 received/
 send/
 uploads/
+data/
 jspm_packages/
 bower_components
