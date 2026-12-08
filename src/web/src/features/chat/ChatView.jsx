@@ -125,9 +125,7 @@ const ChatView = () => {
         for (const file of files) {
             const formData = new FormData();
             formData.append('file', file);
-            if (nickname) {
-                formData.append('nickname', nickname);
-            }
+            formData.append('nickname', nickname || '');
 
             try {
                 const response = await fetch('/api/send/file', {
@@ -172,52 +170,36 @@ const ChatView = () => {
         }
     };
 
-    const handleMentionUser = (displayName) => {
-        if (!displayName) return;
-        const mentionText = `@${displayName} `;
+    const handleMentionUser = (mentionTarget) => {
+        if (!mentionTarget) return;
+        const escaped = mentionTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const duplicateRegex = new RegExp(`(^|\\s)@${escaped}(?=\\s|$)`);
+        if (duplicateRegex.test(input)) {
+            textareaRef.current?.focus();
+            return;
+        }
+
+        const mentionText = `@${mentionTarget} `;
         const el = textareaRef.current;
 
         if (el && typeof el.selectionStart === 'number') {
             const start = el.selectionStart;
             const end = el.selectionEnd;
-            const nextVal = input.slice(0, start) + mentionText + input.slice(end);
+            const prefixSpace = start > 0 && !/\s/.test(input[start - 1]) ? ' ' : '';
+            const insertStr = prefixSpace + mentionText;
+            const nextVal = input.slice(0, start) + insertStr + input.slice(end);
             setInput(nextVal);
             requestAnimationFrame(() => {
                 el.focus();
-                const cursor = start + mentionText.length;
+                const cursor = start + insertStr.length;
                 el.setSelectionRange(cursor, cursor);
                 el.style.height = 'auto';
                 el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
             });
         } else {
-            setInput(prev => (prev ? `${prev}${prev.endsWith(' ') ? '' : ' '}${mentionText}` : mentionText));
+            setInput(prev => (prev ? `${prev}${/\s$/.test(prev) ? '' : ' '}${mentionText}` : mentionText));
             requestAnimationFrame(() => textareaRef.current?.focus());
         }
-    };
-
-    const renderTextWithMentions = (text, isOwn) => {
-        const content = String(text || '');
-        const parts = content.split(/(@[^\s@]+)/g);
-        const myName = nickname || clientIdentity?.nickname || '';
-        return parts.map((part, idx) => {
-            if (part.startsWith('@') && part.length > 1) {
-                const mentionedSelf = myName && part.slice(1) === myName;
-                return (
-                    <span
-                        key={idx}
-                        className={cn(
-                            "px-1 py-0.5 rounded font-medium",
-                            isOwn
-                                ? "bg-white/20 text-white"
-                                : (mentionedSelf ? "bg-amber-500/20 text-amber-500" : "bg-primary/15 text-primary")
-                        )}
-                    >
-                        {part}
-                    </span>
-                );
-            }
-            return <React.Fragment key={idx}>{part}</React.Fragment>;
-        });
     };
 
     const handleKeyDown = (e) => {
@@ -372,7 +354,7 @@ const ChatView = () => {
                                         />
                                     ) : (
                                         <div className="whitespace-pre-wrap break-all leading-relaxed">
-                                            {renderTextWithMentions(msg.text || msg.content, isOwn)}
+                                            {msg.text || msg.content}
                                         </div>
                                     )}
                                 </ChatMessage>
@@ -438,7 +420,7 @@ const ChatView = () => {
 
                 {/* Right: Collapsible Online Nodes & Users Sidebar */}
                 {showUserList && (
-                    <aside className="w-44 shrink-0 border-l border-border bg-card/20 flex flex-col min-h-0">
+                    <aside className="w-48 shrink-0 border-l border-border bg-card/20 flex flex-col min-h-0">
                         <div className="px-3 py-2 border-b border-border/60 text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
                             <span>在线节点 ({onlineNodes.length})</span>
                         </div>
@@ -470,24 +452,56 @@ const ChatView = () => {
                                                     </div>
                                                 ) : (
                                                     users.map((user, idx) => {
-                                                        const displayName = user.nickname || user.ip || '访客';
-                                                        const isSelf = Boolean(node.isLocal && clientIdentity?.ip && user.ip === clientIdentity.ip);
-                                                        return (
-                                                            <button
-                                                                key={`${user.ip || displayName}_${idx}`}
-                                                                type="button"
-                                                                onClick={() => handleMentionUser(displayName)}
-                                                                title={`点击 @${displayName}`}
-                                                                className="w-full text-left flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
-                                                            >
-                                                                <span className="truncate">
-                                                                    {displayName}
+                                                        const nick = (user.nickname || '').trim();
+                                                        const ip = (user.ip || '').trim();
+                                                        const mentionTarget = nick || ip;
+                                                        const isSelf = Boolean(node.isLocal && clientIdentity?.ip && ip === clientIdentity.ip);
+
+                                                        const labelContent = (
+                                                            <>
+                                                                <span className="truncate flex-1 min-w-0">
+                                                                    {nick ? (
+                                                                        <>
+                                                                            <span>{nick}</span>
+                                                                            {ip && (
+                                                                                <span className="text-[10px] text-muted-foreground/60 font-mono ml-1">
+                                                                                    ({ip})
+                                                                                </span>
+                                                                            )}
+                                                                        </>
+                                                                    ) : (
+                                                                        <span className="font-mono text-[11px]">
+                                                                            {ip || '访客'}
+                                                                        </span>
+                                                                    )}
                                                                 </span>
                                                                 {isSelf && (
                                                                     <span className="text-[10px] text-muted-foreground/60 shrink-0">
                                                                         我
                                                                     </span>
                                                                 )}
+                                                            </>
+                                                        );
+
+                                                        if (isSelf || !mentionTarget) {
+                                                            return (
+                                                                <div
+                                                                    key={`${ip || nick}_${idx}`}
+                                                                    className="w-full text-left flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs text-muted-foreground/80 cursor-default select-none"
+                                                                >
+                                                                    {labelContent}
+                                                                </div>
+                                                            );
+                                                        }
+
+                                                        return (
+                                                            <button
+                                                                key={`${ip || nick}_${idx}`}
+                                                                type="button"
+                                                                onClick={() => handleMentionUser(mentionTarget)}
+                                                                className="w-full text-left flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                                                            >
+                                                                {labelContent}
                                                             </button>
                                                         );
                                                     })
@@ -497,9 +511,6 @@ const ChatView = () => {
                                     );
                                 })
                             )}
-                        </div>
-                        <div className="px-2.5 py-1.5 border-t border-border/50 text-[10px] text-muted-foreground/50 text-center select-none">
-                            点击用户插入 @ 标识
                         </div>
                     </aside>
                 )}

@@ -133,12 +133,16 @@ class ApiServer {
             }, 500);
         });
 
-        // 5. 发送聊天消息 (自动绑定/解析局域网 IP 对应用户名)
+        // 5. 发送聊天消息 (自动绑定/解析局域网 IP 对应用户名，允许显式空昵称)
         router.post('/send/chat', (req, res) => {
             const { text, sender } = req.body;
             if (!text) return res.status(400).json({ error: 'Text is required' });
             const clientIp = this._getClientIp(req);
-            const resolvedNickname = this.controller.resolveUsername(clientIp, sender?.nickname || '');
+            const hasExplicitNick = sender && Object.prototype.hasOwnProperty.call(sender, 'nickname');
+            const resolvedNickname = this.controller.resolveUsername(
+                clientIp,
+                hasExplicitNick ? sender.nickname : undefined
+            );
             const message = this.controller.sendChat(text, { ...(sender || {}), nickname: resolvedNickname, ip: clientIp });
             res.json({ success: true, nickname: resolvedNickname, message });
         });
@@ -183,7 +187,9 @@ class ApiServer {
             }
 
             const clientIp = this._getClientIp(req);
-            const explicitNick = req.body.nickname || req.query.nickname || '';
+            const hasExplicitNick = (req.body && Object.prototype.hasOwnProperty.call(req.body, 'nickname'))
+                || (req.query && Object.prototype.hasOwnProperty.call(req.query, 'nickname'));
+            const explicitNick = hasExplicitNick ? (req.body.nickname ?? req.query.nickname ?? '') : undefined;
             const nickname = this.controller.resolveUsername(clientIp, explicitNick);
 
             try {
@@ -659,8 +665,8 @@ class ApiServer {
         const ipUsers = this.controller.getIpUsers();
         this.wss.clients.forEach((client) => {
             if (client.readyState !== WebSocket.OPEN || !client._clientMeta) return;
-            const { ip, nickname } = client._clientMeta;
-            const resolved = nickname || ipUsers[ip] || '';
+            const { ip, nickname, explicitNickname } = client._clientMeta;
+            const resolved = explicitNickname ? (nickname || '') : (nickname || ipUsers[ip] || '');
             const existing = byIp.get(ip);
             if (!existing || (!existing.nickname && resolved)) {
                 byIp.set(ip, { ip, nickname: resolved });
@@ -677,7 +683,8 @@ class ApiServer {
             ws._clientMeta = {
                 id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 ip: clientIp,
-                nickname: boundNickname
+                nickname: boundNickname,
+                explicitNickname: false
             };
 
             // 发送初始状态、本客户端身份及全网在线列表
@@ -705,7 +712,13 @@ class ApiServer {
                     const msg = JSON.parse(raw.toString());
                     if (msg && msg.type === 'presence_update') {
                         const nextNick = typeof msg.nickname === 'string' ? msg.nickname.trim() : '';
-                        ws._clientMeta.nickname = nextNick || (this.controller.getIpUsers()[clientIp] || '');
+                        ws._clientMeta.explicitNickname = true;
+                        ws._clientMeta.nickname = nextNick;
+                        if (!nextNick && clientIp && this.controller.ipUsers.has(clientIp)) {
+                            this.controller.removeIpUser(clientIp);
+                        } else if (nextNick && clientIp) {
+                            this.controller.resolveUsername(clientIp, nextNick);
+                        }
                         this._syncLocalOnlineUsers();
                     }
                 } catch (err) {

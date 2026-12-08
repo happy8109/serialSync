@@ -989,15 +989,22 @@ class AppController extends EventEmitter {
         return ip;
     }
 
-    resolveUsername(rawIp, explicitNickname = '') {
+    resolveUsername(rawIp, explicitNickname = undefined) {
         const ip = this.normalizeIp(rawIp);
-        const nick = String(explicitNickname || '').trim();
-        if (nick) {
-            if (ip && this.ipUsers.get(ip) !== nick) {
-                this.ipUsers.set(ip, nick);
+        if (explicitNickname !== undefined) {
+            const nick = String(explicitNickname === null ? '' : explicitNickname).trim();
+            if (nick) {
+                if (ip && this.ipUsers.get(ip) !== nick) {
+                    this.ipUsers.set(ip, nick);
+                    this._persistIpUsers();
+                }
+                return nick;
+            }
+            if (ip && this.ipUsers.has(ip)) {
+                this.ipUsers.delete(ip);
                 this._persistIpUsers();
             }
-            return nick;
+            return '';
         }
         return (ip && this.ipUsers.get(ip)) || '';
     }

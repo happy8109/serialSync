@@ -6,13 +6,18 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）
-- **当前版本基准**：`3.0.13`
+- **当前版本基准**：`3.0.14`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性优化：聊天空昵称支持、在线列表 IP 展示与 @ 交互细化 (v3.0.14)]
+- **改造概述**：
+  - **允许空昵称（[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)、[ChatView.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/ChatView.jsx)）**：`resolveUsername` 区分未传与显式空串，清空昵称时同步清理 `ipUsers` 绑定并返回空串；WS `presence_update` 与文件上传接口均显式透传空昵称。
+  - **在线列表展示与 `@` 交互优化（[ChatView.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/ChatView.jsx)）**：在线用户列表有昵称时显示 `昵称 (IP)`、空昵称时仅显示 `IP`；去除气泡内 `@` 高亮与侧栏底部提示文字；本机当前客户端不可被 `@` 点击，且同条消息内对同一目标 `@` 自动去重，支持同时 `@` 多名不同用户。
 
 ### [阶段性演进：服务端聊天记录持久化分页、跨网撤回与在线节点人员列表 (v3.0.13)]
 - **改造概述**：
@@ -100,6 +105,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-08 | 3.0.14 | feat | 支持空昵称、在线列表显示 IP、去除气泡 @ 高亮及底部提示、禁止 @ 自己并支持同消息 @ 去重 |
 | 2026-12-08 | 3.0.13 | chore | 在 .gitignore 中忽略运行时聊天记录目录 data/ |
 | 2026-12-08 | 3.0.13 | feat | 新增服务端聊天记录持久化分页（保留100条/默认拉取10条）、单条跨网撤回软删除、全网在线节点人员列表与 @ 提及及历史文件气泡衔接 |
 | 2026-11-25 | 3.0.12 | fix | 修复串口与 LAN 中继同时在线时右上角状态栏未叠加显示 LAN 中继在线的问题 |
