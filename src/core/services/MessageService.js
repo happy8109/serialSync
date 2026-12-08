@@ -58,7 +58,7 @@ class MessageService extends EventEmitter {
      * 声明感兴趣的包类型
      */
     getInterestedTypes() {
-        return [0x10]; // MSG_TEXT
+        return [0x10, 0x11, 0x12]; // MSG_TEXT, MSG_DELETE, NODE_PRESENCE
     }
 
     /**
@@ -88,10 +88,39 @@ class MessageService extends EventEmitter {
                     msgId: msgData.msgId,
                     sender: msgData.sender || null,
                     text: msgData.content || '',
-                    timestamp: Date.now()
+                    timestamp: msgData.timestamp || Date.now()
                 });
             } catch (err) {
                 // 解析 JSON 失败忽略或记录
+            }
+        } else if (frame.type === 0x11) {
+            try {
+                const data = JSON.parse(frame.body.toString('utf8'));
+                if (data && data.msgId) {
+                    this.emit('message_delete', {
+                        msgId: data.msgId,
+                        nodeId: data.nodeId || '',
+                        timestamp: data.timestamp || Date.now()
+                    });
+                }
+            } catch (err) {
+                // 忽略格式错误的撤回帧
+            }
+        } else if (frame.type === 0x12) {
+            try {
+                const data = JSON.parse(frame.body.toString('utf8'));
+                if (data && data.nodeId && data.nodeId !== this.identity.nodeId) {
+                    this.emit('presence', {
+                        nodeId: data.nodeId,
+                        nodeName: data.nodeName || data.nodeId,
+                        network: data.network || '',
+                        users: Array.isArray(data.users) ? data.users : [],
+                        timestamp: data.timestamp || Date.now(),
+                        fromLinkId: frame.fromLinkId || null
+                    });
+                }
+            } catch (err) {
+                // 忽略格式错误的在线状态帧
             }
         }
     }
@@ -124,7 +153,8 @@ class MessageService extends EventEmitter {
                 nodeId: this.identity.nodeId || '',
                 ip: senderOverride.ip || ''
             },
-            content: text
+            content: text,
+            timestamp: Date.now()
         };
 
         const body = Buffer.from(JSON.stringify(payload), 'utf8');
@@ -133,22 +163,57 @@ class MessageService extends EventEmitter {
             throw new Error(`Message too long (max ${this.maxLength} bytes)`);
         }
 
-        // 优先使用路由引擎全网广播 (向串口与所有 LAN Peer 泛洪)
+        this._sendBroadcastFrame(0x10, body, 1);
+
+        return payload;
+    }
+
+    /**
+     * 广播单条消息撤回/软删除指令 (0x11)
+     * @param {string} msgId
+     */
+    broadcastDelete(msgId) {
+        if (!msgId) return;
+        const body = Buffer.from(JSON.stringify({
+            msgId,
+            nodeId: this.identity.nodeId || '',
+            timestamp: Date.now()
+        }), 'utf8');
+        this._sendBroadcastFrame(0x11, body, 1);
+    }
+
+    /**
+     * 广播本节点在线状态与在线人员列表 (0x12)
+     * @param {Array} users
+     */
+    broadcastPresence(users = []) {
+        if (!this.identity.nodeId) return;
+        const body = Buffer.from(JSON.stringify({
+            nodeId: this.identity.nodeId,
+            nodeName: this.identity.nodeName,
+            network: this.identity.network,
+            users: Array.isArray(users) ? users : [],
+            timestamp: Date.now()
+        }), 'utf8');
+        this._sendBroadcastFrame(0x12, body, 2);
+    }
+
+    /**
+     * 统一发送全网广播帧（优先路由引擎，回退串口调度器）
+     */
+    _sendBroadcastFrame(type, body, priority = 1) {
         if (this.routeEngine) {
             this.routeEngine.send({
-                type: 0x10,
+                type,
                 dst: '*',
                 payload: body,
-                priority: 1
+                priority
             });
         } else if (this.scheduler) {
-            // 回退兼容直接注入串口调度器
-            this.scheduler.enqueue(0x10, 0, body, 1);
+            this.scheduler.enqueue(type, 0, body, priority);
         } else {
             throw new Error('No transport available to send message');
         }
-
-        return payload;
     }
 }
 

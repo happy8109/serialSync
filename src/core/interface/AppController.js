@@ -14,6 +14,7 @@ const HttpProxyService = require('../services/HttpProxyService');
 const FileSyncService = require('../services/FileSyncService');
 const RelayService = require('../services/RelayService');
 const TunnelService = require('../services/TunnelService');
+const ChatHistoryService = require('../services/ChatHistoryService');
 const RouteEngine = require('../router/RouteEngine');
 const RoutePacket = require('../router/RoutePacket');
 const { logger } = require('../../utils/logger');
@@ -61,6 +62,12 @@ class AppController extends EventEmitter {
         this.fileSyncService = new FileSyncService();
         this.relayService = new RelayService();
         this.tunnelService = new TunnelService();
+        this.chatHistoryService = new ChatHistoryService();
+
+        // 在线节点与用户状态缓存
+        this.localOnlineUsers = [];
+        this.remotePresence = new Map();
+        this.presenceTimer = null;
 
         // 初始化网络层统一路由引擎
         this.routeEngine = new RouteEngine();
@@ -147,6 +154,7 @@ class AppController extends EventEmitter {
         this.messageService.setRouteEngine(this.routeEngine);
         this.relayService.setIdentity(defaultIdentity);
         this.relayService.setFileTransferService(this.fileTransferService);
+        this.chatHistoryService.restoreFileIndex(this.relayService);
         this.tunnelService.setIdentity(defaultIdentity);
         this.tunnelService.setRouteEngine(this.routeEngine);
         this.routeEngine.setIdentity(defaultIdentity);
@@ -206,6 +214,16 @@ class AppController extends EventEmitter {
             appLogger.warn('[心跳] 对端离线，清空远程服务缓存并回收活跃隧道会话');
             this.httpProxyService.clearRemoteServices();
             this.tunnelService.closeAllSessions();
+            let presenceChanged = false;
+            for (const [nid, info] of this.remotePresence.entries()) {
+                if (info.fromLinkId === 'serial') {
+                    this.remotePresence.delete(nid);
+                    presenceChanged = true;
+                }
+            }
+            if (presenceChanged) {
+                this.emit('presence', this.getPresenceSnapshot());
+            }
             this.emit('status', this.getStatus());
         });
         this.bridge.on('linkReady', () => {
@@ -214,8 +232,23 @@ class AppController extends EventEmitter {
             setTimeout(() => {
                 this.httpProxyService.broadcastDiscovery();
                 this.fileSyncService.broadcastDiscovery();
+                this.broadcastPresence();
             }, 1000);
             this.emit('status', this.getStatus());
+        });
+
+        // 路由链路变更时清理已断开链路对应的远端在线状态
+        this.routeEngine.on('links_changed', () => {
+            let presenceChanged = false;
+            for (const [nid, info] of this.remotePresence.entries()) {
+                if (info.fromLinkId && !this.routeEngine.links.has(info.fromLinkId)) {
+                    this.remotePresence.delete(nid);
+                    presenceChanged = true;
+                }
+            }
+            if (presenceChanged) {
+                this.emit('presence', this.getPresenceSnapshot());
+            }
         });
 
         // 监听收到数据帧 -> 分发给服务
@@ -238,9 +271,18 @@ class AppController extends EventEmitter {
 
         // 监听业务事件
         this.messageService.on('message', (msg) => {
-            this.emit('chat', msg);
+            const saved = this.chatHistoryService.addMessage({
+                id: msg.msgId || msg.id,
+                type: 'text',
+                text: msg.text,
+                sender: msg.sender,
+                timestamp: msg.timestamp || Date.now()
+            });
+            if (saved) {
+                this.emit('chat', saved);
+            }
             // 传统模式下转发串口聊天消息到中继（路由模式下由 RouteEngine 自动处理泛洪）
-            if (!this.routeEngine && this.relayService) {
+            if (!this.routeEngine && this.relayService && saved) {
                 this.relayService.forwardToRelay('serial', {
                     type: 'chat',
                     msgId: msg.msgId,
@@ -250,17 +292,73 @@ class AppController extends EventEmitter {
             }
         });
 
+        this.messageService.on('message_delete', ({ msgId, nodeId }) => {
+            const msg = this.chatHistoryService.getById(msgId);
+            if (msg && (!msg.sender?.nodeId || msg.sender.nodeId === nodeId)) {
+                if (this.chatHistoryService.softDelete(msgId)) {
+                    this.emit('chat_delete', { msgId });
+                }
+            }
+        });
+
+        this.messageService.on('presence', (data) => {
+            if (!data || !data.nodeId) return;
+            this.remotePresence.set(data.nodeId, {
+                nodeId: data.nodeId,
+                nodeName: data.nodeName || data.nodeId,
+                network: data.network || '',
+                users: Array.isArray(data.users) ? data.users : [],
+                lastSeen: Date.now(),
+                fromLinkId: data.fromLinkId || null
+            });
+            this.emit('presence', this.getPresenceSnapshot());
+        });
+
         this.systemService.on('pong', (data) => {
             this.emit('pong', data);
         });
 
         // 监听中继事件
         this.relayService.on('relay_chat', (msg) => {
-            this.emit('chat', msg);
+            const saved = this.chatHistoryService.addMessage({
+                id: msg.msgId || msg.id,
+                type: 'text',
+                text: msg.text,
+                sender: msg.sender,
+                timestamp: msg.timestamp || Date.now()
+            });
+            if (saved) {
+                this.emit('chat', saved);
+            }
         });
 
         this.relayService.on('relay_file_notify', (data) => {
-            this.emit('file_notify', data);
+            const localHit = this.relayService._findLocalFile(data.fileId, data.fileName);
+            const saved = this.chatHistoryService.addMessage({
+                id: data.msgId || `notify_${data.fileId}_${Date.now()}`,
+                type: 'file',
+                text: data.fileName,
+                transferId: data.fileId,
+                fileMeta: {
+                    fileId: data.fileId,
+                    fileName: data.fileName,
+                    fileSize: data.fileSize,
+                    fullPath: localHit || null,
+                    status: localHit ? 'completed' : 'relay_available',
+                    direction: 'receive'
+                },
+                sender: data.sender,
+                timestamp: Date.now()
+            });
+            if (saved) {
+                this.emit('file_notify', {
+                    ...data,
+                    id: saved.id,
+                    msgId: saved.id,
+                    fileMeta: saved.fileMeta,
+                    timestamp: saved.timestamp
+                });
+            }
         });
 
         this.relayService.on('relay_send_file', (data) => {
@@ -271,6 +369,10 @@ class AppController extends EventEmitter {
         });
 
         this.relayService.on('relay_pull_complete', (data) => {
+            this.chatHistoryService.updateFileStatus(data.fileId, {
+                status: 'completed',
+                fullPath: data.fullPath
+            });
             this.emit('complete', {
                 fileId: data.fileId,
                 type: 'receive',
@@ -298,8 +400,27 @@ class AppController extends EventEmitter {
             setTimeout(() => {
                 this.httpProxyService.broadcastLocalServices();
                 this.httpProxyService.broadcastDiscovery();
+                this.broadcastPresence();
             }, 500);
         });
+
+        // 30s 低频在线状态保活与 90s 过期清理
+        if (!this.presenceTimer) {
+            this.presenceTimer = setInterval(() => {
+                this.broadcastPresence();
+                const now = Date.now();
+                let pruned = false;
+                for (const [nid, info] of this.remotePresence.entries()) {
+                    if (now - info.lastSeen > 90000) {
+                        this.remotePresence.delete(nid);
+                        pruned = true;
+                    }
+                }
+                if (pruned) {
+                    this.emit('presence', this.getPresenceSnapshot());
+                }
+            }, 30000);
+        }
 
         // 监听文件传输事件
         this.fileTransferService.on('progress', (data) => {
@@ -307,6 +428,10 @@ class AppController extends EventEmitter {
         });
 
         this.fileTransferService.on('complete', (data) => {
+            this.chatHistoryService.updateFileStatus(data.fileId, {
+                status: 'completed',
+                fullPath: data.fullPath
+            });
             this.emit('complete', data);
             if (data.type === 'receive') {
                 // 通知中继服务文件已就绪以回应拉取
@@ -517,7 +642,21 @@ class AppController extends EventEmitter {
         if (!this.routeEngine && this.relayService) {
             this.relayService.forwardToRelay('local', payload);
         }
-        return payload;
+        const saved = this.chatHistoryService.addMessage({
+            id: payload.msgId,
+            type: 'text',
+            text: payload.content,
+            sender: payload.sender,
+            timestamp: payload.timestamp || Date.now()
+        }) || {
+            id: payload.msgId,
+            type: 'text',
+            text: payload.content,
+            sender: payload.sender,
+            timestamp: payload.timestamp || Date.now()
+        };
+        this.emit('chat', saved);
+        return saved;
     }
 
     /**
@@ -528,9 +667,9 @@ class AppController extends EventEmitter {
     }
 
     /**
-     * 发送文件 (聊天界面按需分享：计算 MD5 并广播轻量元数据卡片，点击后按需拉取)
+     * 发送文件并持久化记录（供 Web API 返回完整消息对象）
      */
-    async sendFile(filePath, nickname = '') {
+    async sendFileWithRecord(filePath, nickname = '', clientIp = '') {
         const fs = require('fs');
         const path = require('path');
         const stats = fs.statSync(filePath);
@@ -541,13 +680,16 @@ class AppController extends EventEmitter {
             nickname,
             nodeName: this.relayService.identity.nodeName,
             nodeId: this.relayService.identity.nodeId,
-            network: this.relayService.identity.network
+            network: this.relayService.identity.network,
+            ip: clientIp || ''
         };
 
         // 广播轻量级文件卡片（仅元数据 + MD5，不提前占用串口发送实体）
+        let stagingPath = filePath;
+        let notifyData = null;
         if (this.relayService) {
-            const stagingPath = this.relayService._promoteToStaging(md5, filePath);
-            this.relayService.broadcastFileNotify({
+            stagingPath = this.relayService._promoteToStaging(md5, filePath);
+            notifyData = this.relayService.broadcastFileNotify({
                 fileId: md5,
                 md5,
                 fileName,
@@ -557,7 +699,43 @@ class AppController extends EventEmitter {
             });
         }
 
-        return md5;
+        const msgId = (notifyData && notifyData.msgId) || `notify_${md5}_${Date.now()}`;
+        const fileMeta = {
+            fileId: md5,
+            fileName,
+            fileSize: stats.size,
+            fullPath: stagingPath,
+            status: 'completed',
+            direction: 'send'
+        };
+        const saved = this.chatHistoryService.addMessage({
+            id: msgId,
+            type: 'file',
+            text: fileName,
+            transferId: md5,
+            fileMeta,
+            sender: senderInfo,
+            timestamp: Date.now()
+        }) || {
+            id: msgId,
+            type: 'file',
+            text: fileName,
+            transferId: md5,
+            fileMeta,
+            sender: senderInfo,
+            timestamp: Date.now()
+        };
+
+        this.emit('chat_file', saved);
+        return { fileId: md5, msgId, message: saved };
+    }
+
+    /**
+     * 发送文件 (向后兼容 CLI，返回 md5)
+     */
+    async sendFile(filePath, nickname = '', clientIp = '') {
+        const result = await this.sendFileWithRecord(filePath, nickname, clientIp);
+        return result.fileId;
     }
 
     pauseFileTransfer(fileId) {
@@ -863,6 +1041,121 @@ class AppController extends EventEmitter {
         } catch (err) {
             appLogger.warn('Failed to persist ipUsers:', err.message);
         }
+    }
+
+    // =========================================================================
+    // 聊天记录分页、软删除与全网在线节点人员表
+    // =========================================================================
+
+    /**
+     * 分页获取聊天历史记录（动态校对文件状态）
+     */
+    getChatHistory({ limit = 10, before = null } = {}) {
+        const fs = require('fs');
+        return this.chatHistoryService.getHistory({
+            limit,
+            before,
+            resolveFileMeta: (msg) => {
+                const meta = msg.fileMeta;
+                if (!meta || !meta.fileId) return meta;
+                if (this.relayService.activePulls && this.relayService.activePulls.has(meta.fileId)) {
+                    return { ...meta, status: 'pulling' };
+                }
+                if (meta.fullPath && fs.existsSync(meta.fullPath)) {
+                    return { ...meta, status: 'completed' };
+                }
+                const hitPath = this.relayService._findLocalFile(meta.fileId, meta.fileName);
+                if (hitPath) {
+                    return { ...meta, status: 'completed', fullPath: hitPath };
+                }
+                return { ...meta, status: 'relay_available', fullPath: null };
+            }
+        });
+    }
+
+    /**
+     * 软删除自己发送的单条消息并全网同步撤回
+     */
+    deleteChatMessage(msgId, requesterIp = '') {
+        const msg = this.chatHistoryService.getById(msgId);
+        if (!msg || msg.is_delete === 1) {
+            return { success: false, status: 404, error: '消息不存在' };
+        }
+
+        const localNodeId = this.routeEngine?.identity?.nodeId || '';
+        const senderNodeId = msg.sender?.nodeId || '';
+        if (!localNodeId || senderNodeId !== localNodeId) {
+            return { success: false, status: 403, error: '只能删除自己发送的消息' };
+        }
+
+        if (msg.sender?.ip && requesterIp) {
+            if (this.normalizeIp(msg.sender.ip) !== this.normalizeIp(requesterIp)) {
+                return { success: false, status: 403, error: '只能删除自己发送的消息' };
+            }
+        }
+
+        this.chatHistoryService.softDelete(msgId);
+        try {
+            this.messageService.broadcastDelete(msgId);
+        } catch (err) {
+            appLogger.debug(`广播消息撤回失败: ${err.message}`);
+        }
+        this.emit('chat_delete', { msgId });
+        return { success: true, msgId };
+    }
+
+    /**
+     * 软删除本机全部聊天记录
+     */
+    clearChatHistory() {
+        this.chatHistoryService.softDeleteAll();
+        this.emit('chat_clear', {});
+    }
+
+    /**
+     * 更新本节点在线浏览器用户列表并向全网广播
+     */
+    updateLocalOnlineUsers(users = []) {
+        this.localOnlineUsers = Array.isArray(users) ? users : [];
+        this.broadcastPresence();
+        this.emit('presence', this.getPresenceSnapshot());
+    }
+
+    /**
+     * 广播本节点在线状态
+     */
+    broadcastPresence() {
+        try {
+            this.messageService.broadcastPresence(this.localOnlineUsers);
+        } catch (err) {
+            // 无可用链路时静默忽略
+        }
+    }
+
+    /**
+     * 获取全网在线节点及其下在线人员快照
+     */
+    getPresenceSnapshot() {
+        const identity = this.routeEngine ? this.routeEngine.identity : this.messageService.identity;
+        const localNode = {
+            nodeId: identity.nodeId || '',
+            nodeName: identity.nodeName || getSafeHostname(),
+            network: identity.network || '',
+            isLocal: true,
+            users: this.localOnlineUsers
+        };
+
+        const remotes = Array.from(this.remotePresence.values())
+            .sort((a, b) => (a.nodeName || '').localeCompare(b.nodeName || ''))
+            .map(item => ({
+                nodeId: item.nodeId,
+                nodeName: item.nodeName,
+                network: item.network,
+                isLocal: false,
+                users: item.users || []
+            }));
+
+        return [localNode, ...remotes];
     }
 }
 

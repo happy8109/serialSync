@@ -3,9 +3,25 @@ import { FileText, File, FileArchive, FileImage, FileCode, CheckCircle2, XCircle
 import useAppStore from '../../store/appStore';
 import { cn } from '../../lib/utils';
 
-const FileBubble = ({ transferId, isLocal }) => {
-    const { transfers, updateTransfer, addMessage } = useAppStore();
-    const transfer = useMemo(() => transfers.find(t => t.id === transferId), [transfers, transferId]);
+const FileBubble = ({ transferId, isLocal, fileMeta = null }) => {
+    const { transfers, updateTransfer } = useAppStore();
+    const transfer = useMemo(() => {
+        const hit = transfers.find(t => t.id === transferId);
+        if (hit) return hit;
+        if (fileMeta) {
+            return {
+                id: transferId,
+                name: fileMeta.fileName || '未知文件',
+                size: fileMeta.fileSize || 0,
+                progress: fileMeta.status === 'completed' ? 100 : 0,
+                speed: 0,
+                status: fileMeta.status || 'relay_available',
+                direction: fileMeta.direction || 'receive',
+                fullPath: fileMeta.fullPath || null
+            };
+        }
+        return null;
+    }, [transfers, transferId, fileMeta]);
     const [actionLoading, setActionLoading] = useState(false);
 
     if (!transfer) {
@@ -46,7 +62,7 @@ const FileBubble = ({ transferId, isLocal }) => {
         if (!fullPath) return;
         // 通过创建隐藏链接触发浏览器原生下载
         const a = document.createElement('a');
-        a.href = `/api/download?path=${encodeURIComponent(fullPath)}`;
+        a.href = `/api/download?path=${encodeURIComponent(fullPath)}&name=${encodeURIComponent(name || 'file')}`;
         a.download = name || 'file';
         document.body.appendChild(a);
         a.click();
@@ -82,7 +98,7 @@ const FileBubble = ({ transferId, isLocal }) => {
                         "text-[10px] opacity-70",
                         isLocal ? "text-primary-foreground" : "text-muted-foreground"
                     )}>
-                        {formatSize(size)} {sender && ` • 来自 ${sender.nickname || sender.nodeName}${(sender.nodeName && sender.nickname) ? ` [${sender.nodeName}]` : ''}`}
+                        {formatSize(size)} {!isLocal && sender && (sender.nickname || sender.nodeName || sender.ip) && ` • 来自 ${sender.nickname || sender.nodeName || sender.ip}${(sender.nodeName && (sender.nickname || sender.ip)) ? ` [${sender.nodeName}]` : ''}`}
                     </div>
                 </div>
             </div>

@@ -48,6 +48,13 @@ class ApiServer {
         }
     }
 
+    _getClientIp(req) {
+        if (!req) return '';
+        const fwd = req.headers && req.headers['x-forwarded-for'];
+        const raw = (typeof fwd === 'string' && fwd.split(',')[0]) || req.socket?.remoteAddress || req.ip || '';
+        return this.controller.normalizeIp(raw);
+    }
+
     _setupRoutes() {
         const router = express.Router();
 
@@ -126,20 +133,42 @@ class ApiServer {
             }, 500);
         });
 
-        const _getClientIp = (req) => {
-            const fwd = req.headers['x-forwarded-for'];
-            const raw = (typeof fwd === 'string' && fwd.split(',')[0]) || req.socket?.remoteAddress || req.ip || '';
-            return this.controller.normalizeIp(raw);
-        };
-
         // 5. 发送聊天消息 (自动绑定/解析局域网 IP 对应用户名)
         router.post('/send/chat', (req, res) => {
             const { text, sender } = req.body;
             if (!text) return res.status(400).json({ error: 'Text is required' });
-            const clientIp = _getClientIp(req);
+            const clientIp = this._getClientIp(req);
             const resolvedNickname = this.controller.resolveUsername(clientIp, sender?.nickname || '');
-            this.controller.sendChat(text, { ...(sender || {}), nickname: resolvedNickname });
-            res.json({ success: true, nickname: resolvedNickname });
+            const message = this.controller.sendChat(text, { ...(sender || {}), nickname: resolvedNickname, ip: clientIp });
+            res.json({ success: true, nickname: resolvedNickname, message });
+        });
+
+        // 5.1 分页获取聊天历史记录 (默认最近 10 条)
+        router.get('/chat/history', (req, res) => {
+            try {
+                const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 10, 100));
+                const before = req.query.before || null;
+                const data = this.controller.getChatHistory({ limit, before });
+                res.json({ success: true, data });
+            } catch (err) {
+                res.status(500).json({ success: false, error: err.message });
+            }
+        });
+
+        // 5.2 软删除自己发送的单条消息并全网同步撤回
+        router.delete('/chat/messages/:msgId', (req, res) => {
+            const clientIp = this._getClientIp(req);
+            const result = this.controller.deleteChatMessage(req.params.msgId, clientIp);
+            if (!result.success) {
+                return res.status(result.status || 400).json(result);
+            }
+            res.json(result);
+        });
+
+        // 5.3 清空本地聊天记录 (软删除)
+        router.delete('/chat/history', (req, res) => {
+            this.controller.clearChatHistory();
+            res.json({ success: true });
         });
 
         // 6. 发送文件 (支持 multipart 上传或本地路径，自动解析 IP 用户名)
@@ -153,13 +182,13 @@ class ApiServer {
                 return res.status(400).json({ error: 'File or path is required' });
             }
 
-            const clientIp = _getClientIp(req);
+            const clientIp = this._getClientIp(req);
             const explicitNick = req.body.nickname || req.query.nickname || '';
             const nickname = this.controller.resolveUsername(clientIp, explicitNick);
 
             try {
-                const fileId = await this.controller.sendFile(filePath, nickname);
-                res.json({ success: true, fileId });
+                const { fileId, msgId, message } = await this.controller.sendFileWithRecord(filePath, nickname, clientIp);
+                res.json({ success: true, fileId, msgId, message });
             } catch (err) {
                 res.status(500).json({ error: err.message });
             }
@@ -167,7 +196,7 @@ class ApiServer {
 
         // 6.1 局域网 IP <-> 用户名对照表管理
         router.get('/identity/ip-users', (req, res) => {
-            const currentIp = _getClientIp(req);
+            const currentIp = this._getClientIp(req);
             const ipUsers = this.controller.getIpUsers();
             res.json({
                 success: true,
@@ -183,6 +212,7 @@ class ApiServer {
             const { ip, username } = req.body;
             try {
                 const ipUsers = this.controller.setIpUser(ip, username);
+                this._syncLocalOnlineUsers();
                 res.json({ success: true, data: ipUsers });
             } catch (err) {
                 res.status(400).json({ success: false, error: err.message });
@@ -192,6 +222,7 @@ class ApiServer {
         router.delete('/identity/ip-users/:ip', (req, res) => {
             try {
                 const ipUsers = this.controller.removeIpUser(decodeURIComponent(req.params.ip));
+                this._syncLocalOnlineUsers();
                 res.json({ success: true, data: ipUsers });
             } catch (err) {
                 res.status(500).json({ success: false, error: err.message });
@@ -206,6 +237,12 @@ class ApiServer {
             }
             try {
                 const result = await this.controller.relayService.requestFilePull(fileId, fileName);
+                if (result && result.available && result.fullPath) {
+                    this.controller.chatHistoryService.updateFileStatus(fileId, {
+                        status: 'completed',
+                        fullPath: result.fullPath
+                    });
+                }
                 res.json({ success: true, ...result });
             } catch (err) {
                 res.status(500).json({ error: err.message });
@@ -293,7 +330,11 @@ class ApiServer {
                 return res.status(400).json({ error: '目标不是文件' });
             }
 
-            res.download(resolvedFilePath, path.basename(resolvedFilePath), (err) => {
+            const downloadName = req.query.name
+                ? path.basename(String(req.query.name))
+                : path.basename(resolvedFilePath);
+
+            res.download(resolvedFilePath, downloadName, (err) => {
                 if (err && !res.headersSent) {
                     this.logger.error(`Download failed: ${resolvedFilePath}`, err);
                     res.status(500).json({ error: '文件下载失败' });
@@ -613,18 +654,68 @@ class ApiServer {
         this.app.use('/api', router);
     }
 
-    _setupWebSockets() {
-        this.wss.on('connection', (ws) => {
-            this.logger.info('New WebSocket client connected');
+    _syncLocalOnlineUsers() {
+        const byIp = new Map();
+        const ipUsers = this.controller.getIpUsers();
+        this.wss.clients.forEach((client) => {
+            if (client.readyState !== WebSocket.OPEN || !client._clientMeta) return;
+            const { ip, nickname } = client._clientMeta;
+            const resolved = nickname || ipUsers[ip] || '';
+            const existing = byIp.get(ip);
+            if (!existing || (!existing.nickname && resolved)) {
+                byIp.set(ip, { ip, nickname: resolved });
+            }
+        });
+        this.controller.updateLocalOnlineUsers(Array.from(byIp.values()));
+    }
 
-            // 发送初始状态
+    _setupWebSockets() {
+        this.wss.on('connection', (ws, req) => {
+            this.logger.info('New WebSocket client connected');
+            const clientIp = this._getClientIp(req);
+            const boundNickname = this.controller.getIpUsers()[clientIp] || '';
+            ws._clientMeta = {
+                id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                ip: clientIp,
+                nickname: boundNickname
+            };
+
+            // 发送初始状态、本客户端身份及全网在线列表
             ws.send(JSON.stringify({
                 type: 'status',
                 data: this.controller.getStatus()
             }));
+            ws.send(JSON.stringify({
+                type: 'client_identity',
+                data: {
+                    ip: clientIp,
+                    nodeId: this.controller.routeEngine?.identity?.nodeId || '',
+                    nickname: boundNickname
+                }
+            }));
+            ws.send(JSON.stringify({
+                type: 'presence',
+                data: this.controller.getPresenceSnapshot()
+            }));
+
+            this._syncLocalOnlineUsers();
+
+            ws.on('message', (raw) => {
+                try {
+                    const msg = JSON.parse(raw.toString());
+                    if (msg && msg.type === 'presence_update') {
+                        const nextNick = typeof msg.nickname === 'string' ? msg.nickname.trim() : '';
+                        ws._clientMeta.nickname = nextNick || (this.controller.getIpUsers()[clientIp] || '');
+                        this._syncLocalOnlineUsers();
+                    }
+                } catch (err) {
+                    // 忽略非 JSON 或无效心跳消息
+                }
+            });
 
             ws.on('close', () => {
                 this.logger.info('WebSocket client disconnected');
+                this._syncLocalOnlineUsers();
             });
         });
 
@@ -662,6 +753,22 @@ class ApiServer {
 
         this.controller.on('chat', (msg) => {
             this._broadcast('chat', msg);
+        });
+
+        this.controller.on('chat_file', (msg) => {
+            this._broadcast('chat_file', msg);
+        });
+
+        this.controller.on('chat_delete', (data) => {
+            this._broadcast('chat_delete', data);
+        });
+
+        this.controller.on('chat_clear', (data) => {
+            this._broadcast('chat_clear', data);
+        });
+
+        this.controller.on('presence', (snapshot) => {
+            this._broadcast('presence', snapshot);
         });
 
         this.controller.on('file_notify', (data) => {

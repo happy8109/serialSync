@@ -1,6 +1,58 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 
+const ACTIVE_TRANSFER_STATUSES = new Set(['sending', 'receiving', 'pulling', 'paused']);
+
+function mergeFileMetaTransfers(existingTransfers, msgs) {
+    if (!Array.isArray(msgs) || msgs.length === 0) return existingTransfers;
+    let next = existingTransfers;
+    let cloned = false;
+
+    const ensureCloned = () => {
+        if (!cloned) {
+            next = [...existingTransfers];
+            cloned = true;
+        }
+    };
+
+    for (const msg of msgs) {
+        if (!msg || msg.type !== 'file' || !msg.fileMeta) continue;
+        const meta = msg.fileMeta;
+        const id = msg.transferId || meta.fileId;
+        if (!id) continue;
+
+        const idx = next.findIndex(t => t.id === id);
+        if (idx === -1) {
+            ensureCloned();
+            next.push({
+                id,
+                name: meta.fileName || msg.text || msg.content || '未知文件',
+                size: meta.fileSize || 0,
+                progress: meta.status === 'completed' ? 100 : 0,
+                speed: 0,
+                status: meta.status || 'relay_available',
+                direction: meta.direction || 'receive',
+                fullPath: meta.fullPath || null,
+                sender: msg.sender || null
+            });
+        } else {
+            const cur = next[idx];
+            if (!ACTIVE_TRANSFER_STATUSES.has(cur.status) && meta.status === 'completed' && (cur.status !== 'completed' || (!cur.fullPath && meta.fullPath))) {
+                ensureCloned();
+                next[idx] = {
+                    ...cur,
+                    status: 'completed',
+                    progress: 100,
+                    fullPath: meta.fullPath || cur.fullPath,
+                    sender: cur.sender || msg.sender || null
+                };
+            }
+        }
+    }
+
+    return next;
+}
+
 export const useAppStore = create(
     persist(
         (set) => ({
@@ -32,6 +84,12 @@ export const useAppStore = create(
             // Identity
             nickname: '',
             setNickname: (nickname) => set({ nickname }),
+            clientIdentity: { ip: '', nodeId: '', nickname: '' },
+            setClientIdentity: (clientIdentity) => set({ clientIdentity: clientIdentity || { ip: '', nodeId: '', nickname: '' } }),
+
+            // Online Nodes & Users Presence
+            onlineNodes: [],
+            setOnlineNodes: (onlineNodes) => set({ onlineNodes: Array.isArray(onlineNodes) ? onlineNodes : [] }),
 
             // Data Streams (Not persisted)
             logs: [],
@@ -43,15 +101,66 @@ export const useAppStore = create(
                 return { logs: [...state.logs.slice(-99), log] };
             }),
 
-            // Chat History (Persisted)
+            // Chat History (Server-backed, not persisted to localStorage)
             messages: [],
-            addMessage: (msg) => set((state) => {
-                if (state.messages.some(m => m.id === msg.id)) return state;
-                return { messages: [...state.messages, msg] };
+            historyHasMore: false,
+            historyNextBefore: null,
+            historyLoaded: false,
+            historyLoading: false,
+            setHistoryLoading: (historyLoading) => set({ historyLoading }),
+            setInitialHistory: ({ messages = [], hasMore = false, nextBefore = null }) => set((state) => {
+                const seen = new Set();
+                const deduped = [];
+                for (const m of messages) {
+                    if (m && m.id && !seen.has(m.id)) {
+                        seen.add(m.id);
+                        deduped.push(m);
+                    }
+                }
+                return {
+                    messages: deduped,
+                    historyHasMore: Boolean(hasMore),
+                    historyNextBefore: nextBefore || null,
+                    historyLoaded: true,
+                    historyLoading: false,
+                    transfers: mergeFileMetaTransfers(state.transfers, deduped)
+                };
             }),
-            clearMessages: () => set({ messages: [] }),
+            prependHistory: ({ messages = [], hasMore = false, nextBefore = null }) => set((state) => {
+                const existingIds = new Set(state.messages.map(m => m.id));
+                const older = [];
+                for (const m of messages) {
+                    if (m && m.id && !existingIds.has(m.id)) {
+                        existingIds.add(m.id);
+                        older.push(m);
+                    }
+                }
+                return {
+                    messages: [...older, ...state.messages],
+                    historyHasMore: Boolean(hasMore),
+                    historyNextBefore: nextBefore || null,
+                    historyLoading: false,
+                    transfers: mergeFileMetaTransfers(state.transfers, older)
+                };
+            }),
+            addMessage: (msg) => set((state) => {
+                if (!msg || !msg.id) return state;
+                if (state.messages.some(m => m.id === msg.id)) return state;
+                return {
+                    messages: [...state.messages, msg],
+                    transfers: mergeFileMetaTransfers(state.transfers, [msg])
+                };
+            }),
+            removeMessage: (msgId) => set((state) => ({
+                messages: state.messages.filter(m => m.id !== msgId)
+            })),
+            clearMessages: () => set({
+                messages: [],
+                historyHasMore: false,
+                historyNextBefore: null
+            }),
 
-            // File Transfers (Persisted metadata)
+            // File Transfers (Runtime metadata)
             transfers: [],
             updateTransfer: (id, data) => set((state) => {
                 const index = state.transfers.findIndex(t => t.id === id);
@@ -79,16 +188,7 @@ export const useAppStore = create(
             name: 'serial-sync-storage', // localStorage key
             storage: createJSONStorage(() => localStorage),
             partialize: (state) => ({
-                nickname: state.nickname,
-                messages: state.messages,
-                transfers: state.transfers.map(t => ({
-                    ...t,
-                    // 不持久化实时变化的进度和速度数据，只保留元数据
-                    progress: t.status === 'completed' ? 100 : 0,
-                    speed: 0,
-                    fullPath: t.fullPath,
-                    status: t.status === 'completed' ? 'completed' : 'failed'
-                }))
+                nickname: state.nickname
             }),
         }
     )

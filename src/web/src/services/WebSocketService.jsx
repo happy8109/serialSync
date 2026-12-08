@@ -1,8 +1,31 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import useAppStore from '../store/appStore';
 
 const WebSocketService = () => {
-    const { setConnectionStatus, addLog, addMessage, updateTransfer, setDiscoveredShares, setRemoteServices } = useAppStore();
+    const {
+        nickname,
+        setNickname,
+        setConnectionStatus,
+        setClientIdentity,
+        setOnlineNodes,
+        setInitialHistory,
+        addLog,
+        addMessage,
+        removeMessage,
+        clearMessages,
+        updateTransfer,
+        setDiscoveredShares,
+        setRemoteServices
+    } = useAppStore();
+    const wsRef = useRef(null);
+
+    // 同步当前浏览器昵称变化至服务端在线用户列表
+    useEffect(() => {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'presence_update', nickname: nickname || '' }));
+        }
+    }, [nickname]);
 
     useEffect(() => {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -12,10 +35,23 @@ const WebSocketService = () => {
         let reconnectTimer;
         let isUnmounted = false;
 
+        const fetchInitialHistory = async () => {
+            try {
+                const res = await fetch('/api/chat/history?limit=10');
+                const json = await res.json();
+                if (!isUnmounted && json && json.success && json.data) {
+                    setInitialHistory(json.data);
+                }
+            } catch (err) {
+                console.error('Failed to load initial chat history:', err);
+            }
+        };
+
         const connect = () => {
             if (isUnmounted) return;
 
             ws = new WebSocket(wsUrl);
+            wsRef.current = ws;
 
             ws.onopen = () => {
                 if (isUnmounted) {
@@ -24,6 +60,12 @@ const WebSocketService = () => {
                 }
                 console.log('WebSocket connected');
                 addLog({ timestamp: Date.now(), level: 'info', tag: 'SYSTEM', message: 'WebSocket connected' });
+
+                const currentNick = useAppStore.getState().nickname || '';
+                if (currentNick) {
+                    ws.send(JSON.stringify({ type: 'presence_update', nickname: currentNick }));
+                }
+                fetchInitialHistory();
             };
 
             ws.onmessage = (event) => {
@@ -47,37 +89,68 @@ const WebSocketService = () => {
                             }
                             break;
                         }
+                        case 'client_identity':
+                            setClientIdentity(data);
+                            if (!useAppStore.getState().nickname && data?.nickname) {
+                                setNickname(data.nickname);
+                            }
+                            break;
+                        case 'presence':
+                            setOnlineNodes(data);
+                            break;
                         case 'chat':
                             addMessage({
                                 id: data.id || `msg_${Date.now()}`,
-                                from: data.from || 'remote',
-                                type: 'text',
+                                from: data.from,
+                                type: data.type || 'text',
                                 text: data.text,
                                 sender: data.sender || null,
-                                timestamp: data.timestamp || new Date().toISOString()
+                                timestamp: data.timestamp || Date.now()
                             });
                             break;
-                        case 'file_notify':
+                        case 'chat_file':
+                            addMessage(data);
+                            break;
+                        case 'chat_delete':
+                            if (data?.msgId) {
+                                removeMessage(data.msgId);
+                            }
+                            break;
+                        case 'chat_clear':
+                            clearMessages();
+                            break;
+                        case 'file_notify': {
+                            const meta = data.fileMeta || {
+                                fileId: data.fileId,
+                                fileName: data.fileName,
+                                fileSize: data.fileSize,
+                                fullPath: null,
+                                status: 'relay_available',
+                                direction: 'receive'
+                            };
                             updateTransfer(data.fileId, {
                                 id: data.fileId,
-                                name: data.fileName,
-                                size: data.fileSize,
-                                progress: 0,
+                                name: meta.fileName || data.fileName,
+                                size: meta.fileSize ?? data.fileSize,
+                                progress: meta.status === 'completed' ? 100 : 0,
                                 speed: 0,
-                                status: 'relay_available',
-                                direction: 'receive',
+                                status: meta.status || 'relay_available',
+                                direction: meta.direction || 'receive',
+                                fullPath: meta.fullPath || null,
                                 sender: data.sender || null
                             });
                             addMessage({
-                                id: data.msgId || `msg_${data.fileId}_${Date.now()}`,
-                                from: 'remote',
+                                id: data.id || data.msgId || `msg_${data.fileId}_${Date.now()}`,
                                 type: 'file',
-                                content: data.fileName,
+                                text: meta.fileName || data.fileName,
+                                content: meta.fileName || data.fileName,
                                 transferId: data.fileId,
+                                fileMeta: meta,
                                 sender: data.sender || null,
-                                timestamp: new Date().toISOString()
+                                timestamp: data.timestamp || Date.now()
                             });
                             break;
+                        }
                         case 'log':
                             addLog(data);
                             break;
@@ -203,13 +276,27 @@ const WebSocketService = () => {
 
         return () => {
             isUnmounted = true;
+            wsRef.current = null;
             if (ws) {
                 ws.onclose = null; // Prevent onclose from triggering
                 ws.close();
             }
             if (reconnectTimer) clearTimeout(reconnectTimer);
         };
-    }, [setConnectionStatus, addLog, addMessage, updateTransfer]);
+    }, [
+        setNickname,
+        setConnectionStatus,
+        setClientIdentity,
+        setOnlineNodes,
+        setInitialHistory,
+        addLog,
+        addMessage,
+        removeMessage,
+        clearMessages,
+        updateTransfer,
+        setDiscoveredShares,
+        setRemoteServices
+    ]);
 
     return null; // This component doesn't render anything
 };

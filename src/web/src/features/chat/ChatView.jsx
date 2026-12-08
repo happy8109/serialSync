@@ -1,30 +1,96 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { Send, Paperclip, Trash2 } from 'lucide-react';
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import { Send, Paperclip, Trash2, Users, ChevronUp, Loader2 } from 'lucide-react';
 import useAppStore from '../../store/appStore';
 import { cn } from '../../lib/utils';
 import ChatMessage from './ChatMessage';
 import FileBubble from './FileBubble';
 
 const ChatView = () => {
-    const { messages, addMessage, clearMessages, updateTransfer, nickname, setNickname } = useAppStore();
+    const {
+        messages,
+        addMessage,
+        removeMessage,
+        clearMessages,
+        prependHistory,
+        historyHasMore,
+        historyNextBefore,
+        historyLoaded,
+        historyLoading,
+        setHistoryLoading,
+        nickname,
+        setNickname,
+        clientIdentity,
+        onlineNodes
+    } = useAppStore();
+
     const [input, setInput] = useState('');
     const [isDragging, setIsDragging] = useState(false);
+    const [showUserList, setShowUserList] = useState(true);
     const messagesEndRef = useRef(null);
+    const scrollContainerRef = useRef(null);
     const textareaRef = useRef(null);
     const fileInputRef = useRef(null);
+    const lastTailIdRef = useRef(null);
+
+    const totalOnlineUsers = useMemo(
+        () => onlineNodes.reduce((sum, node) => sum + (Array.isArray(node.users) ? node.users.length : 0), 0),
+        [onlineNodes]
+    );
 
     const scrollToBottom = (behavior = "smooth") => {
         messagesEndRef.current?.scrollIntoView({ behavior });
     };
 
+    // 仅在首次加载或尾部新增消息时滚到底部，避免向上翻页加载历史时跳回底部
     useEffect(() => {
-        scrollToBottom();
+        const tailId = messages.length > 0 ? messages[messages.length - 1].id : null;
+        if (tailId && tailId !== lastTailIdRef.current) {
+            const behavior = lastTailIdRef.current === null ? 'auto' : 'smooth';
+            lastTailIdRef.current = tailId;
+            scrollToBottom(behavior);
+        } else if (!tailId) {
+            lastTailIdRef.current = null;
+        }
     }, [messages]);
 
-    // Initial scroll to bottom (immediate)
-    useEffect(() => {
-        setTimeout(() => scrollToBottom("auto"), 100);
-    }, []);
+    const isOwnMessage = useCallback((msg) => {
+        if (!msg) return false;
+        if (msg.from === 'local') return true;
+        const s = msg.sender;
+        if (!s || !clientIdentity?.nodeId) return false;
+        if (s.nodeId !== clientIdentity.nodeId) return false;
+        if (s.ip && clientIdentity.ip) {
+            return s.ip === clientIdentity.ip;
+        }
+        return true;
+    }, [clientIdentity]);
+
+    const handleLoadMore = async () => {
+        if (!historyHasMore || historyLoading || !historyNextBefore) return;
+        const container = scrollContainerRef.current;
+        const prevScrollHeight = container ? container.scrollHeight : 0;
+        const prevScrollTop = container ? container.scrollTop : 0;
+
+        setHistoryLoading(true);
+        try {
+            const res = await fetch(`/api/chat/history?limit=10&before=${encodeURIComponent(historyNextBefore)}`);
+            const json = await res.json();
+            if (json && json.success && json.data) {
+                prependHistory(json.data);
+                requestAnimationFrame(() => {
+                    if (container) {
+                        const diff = container.scrollHeight - prevScrollHeight;
+                        container.scrollTop = prevScrollTop + diff;
+                    }
+                });
+            } else {
+                setHistoryLoading(false);
+            }
+        } catch (err) {
+            console.error('Failed to load earlier messages:', err);
+            setHistoryLoading(false);
+        }
+    };
 
     const handleSend = async () => {
         if (!input.trim()) return;
@@ -36,7 +102,7 @@ const ChatView = () => {
         }
 
         try {
-            await fetch('/api/send/chat', {
+            const res = await fetch('/api/send/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -44,14 +110,10 @@ const ChatView = () => {
                     sender: { nickname }
                 })
             });
-
-            addMessage({
-                id: `msg_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                from: 'local',
-                type: 'text',
-                text: text,
-                timestamp: new Date().toISOString()
-            });
+            const result = await res.json();
+            if (result && result.success && result.message) {
+                addMessage(result.message);
+            }
         } catch (err) {
             console.error('Failed to send message:', err);
         }
@@ -74,31 +136,88 @@ const ChatView = () => {
                 });
                 const result = await response.json();
 
-                if (result.success) {
-                    const transferId = result.fileId || result.id;
-
-                    // 初始化传输状态，防止气泡显示“信息丢失”
-                    updateTransfer(transferId, {
-                        id: transferId,
-                        name: file.name,
-                        size: file.size,
-                        progress: 100,
-                        status: 'completed'
-                    });
-
-                    addMessage({
-                        id: `msg_file_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                        from: 'local',
-                        type: 'file',
-                        content: file.name,
-                        transferId: transferId,
-                        timestamp: new Date().toISOString()
-                    });
+                if (result.success && result.message) {
+                    addMessage(result.message);
                 }
             } catch (err) {
                 console.error('Failed to send file:', err);
             }
         }
+    };
+
+    const handleDeleteMessage = async (msg) => {
+        if (!msg || !msg.id) return;
+        if (!window.confirm('确定删除这条消息吗？（全网同步撤回）')) return;
+
+        try {
+            const res = await fetch(`/api/chat/messages/${encodeURIComponent(msg.id)}`, {
+                method: 'DELETE'
+            });
+            const result = await res.json();
+            if (result && result.success) {
+                removeMessage(msg.id);
+            }
+        } catch (err) {
+            console.error('Failed to delete message:', err);
+        }
+    };
+
+    const handleClearHistory = async () => {
+        if (!window.confirm('确定清空聊天记录？')) return;
+        try {
+            await fetch('/api/chat/history', { method: 'DELETE' });
+            clearMessages();
+        } catch (err) {
+            console.error('Failed to clear chat history:', err);
+        }
+    };
+
+    const handleMentionUser = (displayName) => {
+        if (!displayName) return;
+        const mentionText = `@${displayName} `;
+        const el = textareaRef.current;
+
+        if (el && typeof el.selectionStart === 'number') {
+            const start = el.selectionStart;
+            const end = el.selectionEnd;
+            const nextVal = input.slice(0, start) + mentionText + input.slice(end);
+            setInput(nextVal);
+            requestAnimationFrame(() => {
+                el.focus();
+                const cursor = start + mentionText.length;
+                el.setSelectionRange(cursor, cursor);
+                el.style.height = 'auto';
+                el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+            });
+        } else {
+            setInput(prev => (prev ? `${prev}${prev.endsWith(' ') ? '' : ' '}${mentionText}` : mentionText));
+            requestAnimationFrame(() => textareaRef.current?.focus());
+        }
+    };
+
+    const renderTextWithMentions = (text, isOwn) => {
+        const content = String(text || '');
+        const parts = content.split(/(@[^\s@]+)/g);
+        const myName = nickname || clientIdentity?.nickname || '';
+        return parts.map((part, idx) => {
+            if (part.startsWith('@') && part.length > 1) {
+                const mentionedSelf = myName && part.slice(1) === myName;
+                return (
+                    <span
+                        key={idx}
+                        className={cn(
+                            "px-1 py-0.5 rounded font-medium",
+                            isOwn
+                                ? "bg-white/20 text-white"
+                                : (mentionedSelf ? "bg-amber-500/20 text-amber-500" : "bg-primary/15 text-primary")
+                        )}
+                    >
+                        {part}
+                    </span>
+                );
+            }
+            return <React.Fragment key={idx}>{part}</React.Fragment>;
+        });
     };
 
     const handleKeyDown = (e) => {
@@ -133,7 +252,7 @@ const ChatView = () => {
         setIsDragging(false);
         const files = Array.from(e.dataTransfer.files);
         handleFileSelect(files);
-    }, []);
+    }, [nickname]);
 
     return (
         <div
@@ -154,10 +273,25 @@ const ChatView = () => {
                         value={nickname}
                         onChange={(e) => setNickname(e.target.value)}
                         placeholder="设置聊天昵称..."
-                        className="bg-input text-foreground border border-border text-xs px-2.5 py-1 rounded-md max-w-[150px] focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary shadow-sm"
+                        className="bg-input text-foreground border border-border text-xs px-2.5 py-1 rounded-md max-w-[140px] focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary shadow-sm"
                     />
                     <button
-                        onClick={() => { if (confirm('确定清空聊天记录？')) clearMessages(); }}
+                        type="button"
+                        onClick={() => setShowUserList(v => !v)}
+                        className={cn(
+                            "flex items-center gap-1 px-2 py-1 rounded-md text-xs border transition-colors",
+                            showUserList
+                                ? "bg-primary/10 text-primary border-primary/30"
+                                : "bg-muted/50 text-muted-foreground border-border hover:text-foreground"
+                        )}
+                        title={showUserList ? "收起在线列表" : "展开在线列表"}
+                    >
+                        <Users size={13} />
+                        <span>在线 {totalOnlineUsers}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleClearHistory}
                         className="p-1.5 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 rounded-md transition-all"
                         title="清空记录"
                     >
@@ -176,84 +310,199 @@ const ChatView = () => {
                 </div>
             )}
 
-            {/* Message List */}
-            <div className="flex-1 overflow-y-auto px-4 py-6 scrollbar-thin scrollbar-thumb-border">
-                {messages.length === 0 && (
-                    <div className="text-muted-foreground text-center mt-20 opacity-30 select-none">
-                        <div className="mb-2">暂时没有消息</div>
-                        <div className="text-[10px] uppercase tracking-widest">Connect to start chatting</div>
-                    </div>
-                )}
+            {/* Main Chat Body + Collapsible Online Users Sidebar */}
+            <div className="flex-1 flex min-h-0 overflow-hidden">
+                {/* Left: Message Stream + Input */}
+                <div className="flex-1 flex flex-col min-w-0 min-h-0">
+                    {/* Message List */}
+                    <div
+                        ref={scrollContainerRef}
+                        className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin scrollbar-thumb-border"
+                    >
+                        {historyHasMore && (
+                            <div className="flex justify-center mb-4">
+                                <button
+                                    type="button"
+                                    disabled={historyLoading}
+                                    onClick={handleLoadMore}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60 transition-colors disabled:opacity-50"
+                                >
+                                    {historyLoading ? (
+                                        <>
+                                            <Loader2 size={12} className="animate-spin" />
+                                            <span>加载中...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <ChevronUp size={13} />
+                                            <span>加载更早的 10 条消息</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        )}
 
-                {messages.map((msg) => (
-                    <ChatMessage key={msg.id} message={msg}>
-                        {msg.type === 'file' ? (
-                            <FileBubble
-                                transferId={msg.transferId}
-                                isLocal={msg.from === 'local'}
+                        {!historyHasMore && historyLoaded && messages.length > 0 && (
+                            <div className="text-center text-[11px] text-muted-foreground/40 mb-4 select-none">
+                                已显示全部历史消息
+                            </div>
+                        )}
+
+                        {messages.length === 0 && (
+                            <div className="text-muted-foreground text-center mt-20 opacity-30 select-none">
+                                <div className="mb-2">暂时没有消息</div>
+                                <div className="text-[10px] uppercase tracking-widest">Connect to start chatting</div>
+                            </div>
+                        )}
+
+                        {messages.map((msg) => {
+                            const isOwn = isOwnMessage(msg);
+                            return (
+                                <ChatMessage
+                                    key={msg.id}
+                                    message={msg}
+                                    isOwn={isOwn}
+                                    onDelete={isOwn && msg.from !== 'system' ? handleDeleteMessage : undefined}
+                                >
+                                    {msg.type === 'file' ? (
+                                        <FileBubble
+                                            transferId={msg.transferId}
+                                            fileMeta={msg.fileMeta}
+                                            isLocal={isOwn}
+                                        />
+                                    ) : (
+                                        <div className="whitespace-pre-wrap break-all leading-relaxed">
+                                            {renderTextWithMentions(msg.text || msg.content, isOwn)}
+                                        </div>
+                                    )}
+                                </ChatMessage>
+                            );
+                        })}
+                        <div ref={messagesEndRef} />
+                    </div>
+
+                    {/* Input Area */}
+                    <div className="p-4 border-t border-border bg-card/30">
+                        <div className="flex items-end gap-2 max-w-5xl">
+                            <div className="flex-1 relative group">
+                                <textarea
+                                    ref={textareaRef}
+                                    value={input}
+                                    onChange={handleInput}
+                                    onKeyDown={handleKeyDown}
+                                    placeholder="输入消息... (Shift+Enter 换行)"
+                                    maxLength={10000}
+                                    className="w-full bg-input text-foreground rounded-xl p-3 min-h-[44px] max-h-[150px] resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 border border-border shadow-inner text-sm leading-relaxed block overflow-hidden hover:overflow-y-auto focus:overflow-y-auto transition-all"
+                                    rows={1}
+                                />
+                                {input.length > 1000 && (
+                                    <div className="absolute right-3 bottom-2 text-[10px] text-muted-foreground bg-background/80 px-1 rounded pointer-events-none">
+                                        {input.length} / 10000
+                                    </div>
+                                )}
+                            </div>
+
+                            <button
+                                onClick={handleSend}
+                                disabled={!input.trim()}
+                                className={cn(
+                                    "h-[44px] w-[44px] flex items-center justify-center rounded-xl transition-all shrink-0",
+                                    input.trim()
+                                        ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20 hover:bg-blue-700 hover:scale-105 active:scale-95"
+                                        : "bg-muted text-muted-foreground cursor-not-allowed"
+                                )}
+                            >
+                                <Send size={18} />
+                            </button>
+
+                            <button
+                                onClick={() => fileInputRef.current?.click()}
+                                className="h-[44px] w-[44px] flex items-center justify-center bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground rounded-xl transition-all shrink-0"
+                                title="选择文件"
+                            >
+                                <Paperclip size={20} />
+                            </button>
+                            <input
+                                type="file"
+                                ref={fileInputRef}
+                                onChange={(e) => {
+                                    handleFileSelect(Array.from(e.target.files));
+                                    e.target.value = ''; // Reset input to allow selecting same file again
+                                }}
+                                className="hidden"
+                                multiple
                             />
-                        ) : (
-                            <div className="whitespace-pre-wrap break-all leading-relaxed">
-                                {msg.text || msg.content}
-                            </div>
-                        )}
-                    </ChatMessage>
-                ))}
-                <div ref={messagesEndRef} />
-            </div>
-
-            {/* Input Area */}
-            <div className="p-4 border-t border-border bg-card/30">
-                <div className="flex items-end gap-2 max-w-5xl">
-                    <div className="flex-1 relative group">
-                        <textarea
-                            ref={textareaRef}
-                            value={input}
-                            onChange={handleInput}
-                            onKeyDown={handleKeyDown}
-                            placeholder="输入消息... (Shift+Enter 换行)"
-                            maxLength={10000}
-                            className="w-full bg-input text-foreground rounded-xl p-3 min-h-[44px] max-h-[150px] resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 border border-border shadow-inner text-sm leading-relaxed block overflow-hidden hover:overflow-y-auto focus:overflow-y-auto transition-all"
-                            rows={1}
-                        />
-                        {input.length > 1000 && (
-                            <div className="absolute right-3 bottom-2 text-[10px] text-muted-foreground bg-background/80 px-1 rounded pointer-events-none">
-                                {input.length} / 10000
-                            </div>
-                        )}
+                        </div>
                     </div>
-
-                    <button
-                        onClick={handleSend}
-                        disabled={!input.trim()}
-                        className={cn(
-                            "h-[44px] w-[44px] flex items-center justify-center rounded-xl transition-all shrink-0",
-                            input.trim()
-                                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20 hover:bg-blue-700 hover:scale-105 active:scale-95"
-                                : "bg-muted text-muted-foreground cursor-not-allowed"
-                        )}
-                    >
-                        <Send size={18} />
-                    </button>
-
-                    <button
-                        onClick={() => fileInputRef.current?.click()}
-                        className="h-[44px] w-[44px] flex items-center justify-center bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground rounded-xl transition-all shrink-0"
-                        title="选择文件"
-                    >
-                        <Paperclip size={20} />
-                    </button>
-                    <input
-                        type="file"
-                        ref={fileInputRef}
-                        onChange={(e) => {
-                            handleFileSelect(Array.from(e.target.files));
-                            e.target.value = ''; // Reset input to allow selecting same file again
-                        }}
-                        className="hidden"
-                        multiple
-                    />
                 </div>
+
+                {/* Right: Collapsible Online Nodes & Users Sidebar */}
+                {showUserList && (
+                    <aside className="w-44 shrink-0 border-l border-border bg-card/20 flex flex-col min-h-0">
+                        <div className="px-3 py-2 border-b border-border/60 text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
+                            <span>在线节点 ({onlineNodes.length})</span>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-2 space-y-3 scrollbar-thin scrollbar-thumb-border">
+                            {onlineNodes.length === 0 ? (
+                                <div className="text-[11px] text-muted-foreground/50 text-center py-4">
+                                    暂无在线节点
+                                </div>
+                            ) : (
+                                onlineNodes.map((node) => {
+                                    const users = Array.isArray(node.users) ? node.users : [];
+                                    return (
+                                        <div key={node.nodeId || node.nodeName} className="space-y-1">
+                                            <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-xs font-medium text-foreground/90">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0"></span>
+                                                <span className="truncate" title={node.nodeId ? `${node.nodeName} (${node.nodeId})` : node.nodeName}>
+                                                    {node.nodeName}
+                                                </span>
+                                                {node.isLocal && (
+                                                    <span className="text-[9px] px-1 rounded bg-primary/15 text-primary shrink-0">
+                                                        本机
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="pl-2 space-y-0.5">
+                                                {users.length === 0 ? (
+                                                    <div className="text-[11px] text-muted-foreground/45 px-1.5 py-0.5">
+                                                        暂无打开页面
+                                                    </div>
+                                                ) : (
+                                                    users.map((user, idx) => {
+                                                        const displayName = user.nickname || user.ip || '访客';
+                                                        const isSelf = Boolean(node.isLocal && clientIdentity?.ip && user.ip === clientIdentity.ip);
+                                                        return (
+                                                            <button
+                                                                key={`${user.ip || displayName}_${idx}`}
+                                                                type="button"
+                                                                onClick={() => handleMentionUser(displayName)}
+                                                                title={`点击 @${displayName}`}
+                                                                className="w-full text-left flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                                                            >
+                                                                <span className="truncate">
+                                                                    {displayName}
+                                                                </span>
+                                                                {isSelf && (
+                                                                    <span className="text-[10px] text-muted-foreground/60 shrink-0">
+                                                                        我
+                                                                    </span>
+                                                                )}
+                                                            </button>
+                                                        );
+                                                    })
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                        <div className="px-2.5 py-1.5 border-t border-border/50 text-[10px] text-muted-foreground/50 text-center select-none">
+                            点击用户插入 @ 标识
+                        </div>
+                    </aside>
+                )}
             </div>
         </div>
     );

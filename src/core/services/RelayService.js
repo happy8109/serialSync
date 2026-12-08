@@ -693,6 +693,7 @@ class RelayService extends EventEmitter {
         }
 
         // 本地 WebUI 广播（由 AppController 直接处理，此处不重复 emit）
+        return data;
     }
 
     // =====================================================================

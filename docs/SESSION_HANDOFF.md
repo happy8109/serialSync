@@ -5,14 +5,20 @@
 ---
 
 ## 📌 当前进行中任务基准 (Active Context)
-- **当前核心主线**：HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）与多网路由/服务分组呈现优化
-- **当前版本基准**：`3.0.12`
+- **当前核心主线**：服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）
+- **当前版本基准**：`3.0.13`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性演进：服务端聊天记录持久化分页、跨网撤回与在线节点人员列表 (v3.0.13)]
+- **改造概述**：
+  - **服务端聊天记录持久化与文件索引恢复（[ChatHistoryService.js](file:///e:/nodejs/serialSync/src/core/services/ChatHistoryService.js)、[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)）**：新增 `ChatHistoryService` 将文本消息与文件通知卡片持久化至 `data/chat-history.json`（保留最近 100 条、支持 `is_delete` 软删除、按需向前分页与重启恢复 `RelayService.fileIndex`），彻底解决未打开网页时漏收消息与文件卡片失效的问题。
+  - **协议扩展与全网在线人员表（[MessageService.js](file:///e:/nodejs/serialSync/src/core/services/MessageService.js)、[RelayService.js](file:///e:/nodejs/serialSync/src/core/services/RelayService.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)）**：扩展 `0x11`（`MSG_DELETE` 跨网撤回）与 `0x12`（`NODE_PRESENCE` 在线节点与人员同步）；`ApiServer` 新增 `/api/chat/history`、`/api/chat/messages/:msgId` 路由，支持 WS 客户端 IP/昵称在线追踪及 `/api/download` 还原文件名下载。
+  - **前端分页、可折叠在线侧栏与文件气泡衔接（[appStore.js](file:///e:/nodejs/serialSync/src/web/src/store/appStore.js)、[WebSocketService.jsx](file:///e:/nodejs/serialSync/src/web/src/services/WebSocketService.jsx)、[ChatView.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/ChatView.jsx)、[ChatMessage.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/ChatMessage.jsx)、[FileBubble.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/FileBubble.jsx)）**：移除 `localStorage` 消息缓存改为建连默认拉取最近 10 条并支持顶部手动翻页加载 10 条（保持滚动位置）；新增可折叠右侧在线节点/用户列表与点击 `@` 提及高亮；省略己方 `"Me"` 标签并支持悬停软删除自己消息；历史文件气泡通过 `fileMeta` 无缝衔接拉取与下载。
 
 ### [阶段性修复：串口与 LAN 中继并发在线状态展示修复 (v3.0.12)]
 - **改造概述**：
@@ -94,6 +100,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-08 | 3.0.13 | feat | 新增服务端聊天记录持久化分页（保留100条/默认拉取10条）、单条跨网撤回软删除、全网在线节点人员列表与 @ 提及及历史文件气泡衔接 |
 | 2026-11-25 | 3.0.12 | fix | 修复串口与 LAN 中继同时在线时右上角状态栏未叠加显示 LAN 中继在线的问题 |
 | 2026-11-25 | 3.0.11 | fix | 新增 config/default.json 启动自动初始化并清理配置模板，修复 LAN 中继在线时右上角状态误显等待对端的问题 |
 | 2026-11-25 | 3.0.10 | chore | 新增 Debian 13 串口授权脚本、更新 README 至 v3.0.10 现状并清理过时文件 |
