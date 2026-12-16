@@ -48,6 +48,10 @@ const SettingsModal = ({ isOpen, onClose }) => {
     });
 
     useEffect(() => {
+        setIsDefaultPassword(config?.security?.isDefault !== false);
+    }, [config?.security?.isDefault]);
+
+    useEffect(() => {
         if (!isOpen) {
             setUnlockPassword('');
             setUnlockError('');
@@ -56,12 +60,11 @@ const SettingsModal = ({ isOpen, onClose }) => {
             setPasswordSuccess(false);
             return;
         }
-        setIsDefaultPassword(config?.security?.isDefault !== false);
         if (isUnlocked) {
             fetchPorts();
             fetchCurrentStatus();
         }
-    }, [isOpen, isUnlocked, config]);
+    }, [isOpen, isUnlocked]);
 
     const fetchPorts = async () => {
         try {

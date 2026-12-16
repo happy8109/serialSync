@@ -6,13 +6,19 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代
-- **当前版本基准**：`3.0.15`
+- **当前版本基准**：`3.0.16`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性修复与清理：修复设置页 Peers 删除被心跳覆写及清理历史冗余资产 (v3.0.16)]
+- **改造概述**：
+  - **修复设置页未保存表单被心跳覆写（[SettingsModal.jsx](file:///e:/nodejs/serialSync/src/web/src/features/settings/SettingsModal.jsx)）**：将 `[isOpen, isUnlocked, config]` 的 `useEffect` 拆分为独立监听 `[config?.security?.isDefault]` 同步默认密码标记与 `[isOpen, isUnlocked]` 初始化拉取配置，彻底解决 WebSocket 定期 `status` 推送重拉旧配置导致 Peers 无法删除的问题。
+  - **清理过期文档、冗余脚本与前端死代码（[README.md](file:///e:/nodejs/serialSync/README.md)）**：删除 7 份过时历史设计/计划文档（保留 [architecture_design.md](file:///e:/nodejs/serialSync/docs/architecture_design.md) 与 [SESSION_HANDOFF.md](file:///e:/nodejs/serialSync/docs/SESSION_HANDOFF.md)）、删除 `scripts/clean.ps1`、`scripts/echo-server.js`、`.eslintrc.js`、`.prettierrc` 及孤立无引用的 `src/web/src/features/file-transfer/` 目录，并同步更新 `README.md` 索引链接。
+  - **跨平台锁文件治理（[.gitignore](file:///e:/nodejs/serialSync/.gitignore)）**：在 `.gitignore` 中加入 `package-lock.json`，规避 Windows 开发与 Debian 生产部署间的跨平台锁文件冲突。
 
 ### [阶段性演进：居中双 Tab 布局重构、系统设置管理密码与串口授权脚本优化 (v3.0.15)]
 - **改造概述**：
@@ -112,6 +118,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-16 | 3.0.16 | fix | 修复设置页 WS 心跳覆写未保存表单导致 Peers 无法删除的问题，清理过期文档/脚本/前端死代码并忽略 package-lock.json |
 | 2026-12-16 | 3.0.15 | feat | 重构居中双 Tab 布局与聊天侧栏/可拉伸输入区，新增系统设置管理密码校验与修改 Tab，迁移并优化根目录串口授权脚本 setup-serial.sh |
 | 2026-12-08 | 3.0.14 | feat | 支持空昵称、在线列表显示 IP、去除气泡 @ 高亮及底部提示、禁止 @ 自己并支持同消息 @ 去重 |
 | 2026-12-08 | 3.0.13 | chore | 在 .gitignore 中忽略运行时聊天记录目录 data/ |

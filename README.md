@@ -83,7 +83,7 @@ npm run clean    # 杀掉 Node 进程并清理 node_modules
 serial-sync/
 ├── config/             # 系统配置文件
 ├── docs/               # 详细手册与设计文档
-├── scripts/            # 工具脚本 (含 clean.js、clean.ps1、test-source-server.js 等)
+├── scripts/            # 工具脚本 (含 clean.js、test-source-server.js)
 ├── src/
 │   ├── core/           # 核心协议与业务引擎 (interface, router, services, transport)
 │   ├── server/         # API Server 逻辑 (Express & WebSocket)
@@ -99,7 +99,7 @@ serial-sync/
 
 ## 🛠️ 开发与维护
 
-详见 [开发指南 (Developer Guide)](docs/developer_guide.md)。
+详见 [系统架构设计 (Architecture Design)](docs/architecture_design.md)。
 
 ---
 *© 2024-2026 SerialSync Team. 串口连接，同步未来。*
