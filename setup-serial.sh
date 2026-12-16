@@ -4,9 +4,9 @@
 # 用途：将当前用户（或指定用户）加入 dialout 用户组，解决 /dev/ttyUSB*、/dev/ttyACM*、
 #       /dev/ttyS* 等串口设备打开时报 EACCES: permission denied 的问题。
 # 用法：
-#   chmod +x scripts/grant-serial-permission.sh
-#   ./scripts/grant-serial-permission.sh           # 为当前登录用户授权
-#   ./scripts/grant-serial-permission.sh <用户名>  # 为指定用户授权
+#   chmod +x setup-serial.sh
+#   ./setup-serial.sh           # 为当前登录用户授权
+#   ./setup-serial.sh <用户名>  # 为指定用户授权
 # ==============================================================================
 
 set -euo pipefail
