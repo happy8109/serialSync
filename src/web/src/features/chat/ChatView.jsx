@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { Send, Paperclip, Trash2, Users, ChevronUp, Loader2 } from 'lucide-react';
+import { Send, Paperclip, Trash2, PanelRightClose, PanelRightOpen, ChevronUp, Loader2 } from 'lucide-react';
 import useAppStore from '../../store/appStore';
 import { cn } from '../../lib/utils';
 import ChatMessage from './ChatMessage';
@@ -97,9 +97,6 @@ const ChatView = () => {
 
         const text = input;
         setInput('');
-        if (textareaRef.current) {
-            textareaRef.current.style.height = 'auto';
-        }
 
         try {
             const res = await fetch('/api/send/chat', {
@@ -193,8 +190,6 @@ const ChatView = () => {
                 el.focus();
                 const cursor = start + insertStr.length;
                 el.setSelectionRange(cursor, cursor);
-                el.style.height = 'auto';
-                el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
             });
         } else {
             setInput(prev => (prev ? `${prev}${/\s$/.test(prev) ? '' : ' '}${mentionText}` : mentionText));
@@ -210,12 +205,7 @@ const ChatView = () => {
     };
 
     const handleInput = (e) => {
-        const target = e.target;
-        target.style.height = 'auto';
-        const newHeight = Math.min(target.scrollHeight, 150);
-        target.style.height = `${newHeight}px`;
-        target.style.overflowY = target.scrollHeight > 150 ? 'auto' : 'hidden';
-        setInput(target.value);
+        setInput(e.target.value);
     };
 
     // Drag and Drop handlers
@@ -238,50 +228,11 @@ const ChatView = () => {
 
     return (
         <div
-            className="flex flex-col h-full bg-background min-h-0 relative"
+            className="flex flex-col bg-background relative"
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
         >
-            {/* Header */}
-            <div className="px-4 py-3 border-b border-border bg-card/30 flex justify-between items-center shrink-0">
-                <div className="text-sm font-bold flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
-                    串口对话
-                </div>
-                <div className="flex items-center gap-2">
-                    <input
-                        type="text"
-                        value={nickname}
-                        onChange={(e) => setNickname(e.target.value)}
-                        placeholder="设置聊天昵称..."
-                        className="bg-input text-foreground border border-border text-xs px-2.5 py-1 rounded-md max-w-[140px] focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary shadow-sm"
-                    />
-                    <button
-                        type="button"
-                        onClick={() => setShowUserList(v => !v)}
-                        className={cn(
-                            "flex items-center gap-1 px-2 py-1 rounded-md text-xs border transition-colors",
-                            showUserList
-                                ? "bg-primary/10 text-primary border-primary/30"
-                                : "bg-muted/50 text-muted-foreground border-border hover:text-foreground"
-                        )}
-                        title={showUserList ? "收起在线列表" : "展开在线列表"}
-                    >
-                        <Users size={13} />
-                        <span>在线 {totalOnlineUsers}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleClearHistory}
-                        className="p-1.5 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 rounded-md transition-all"
-                        title="清空记录"
-                    >
-                        <Trash2 size={16} />
-                    </button>
-                </div>
-            </div>
-
             {/* Drag Overlay */}
             {isDragging && (
                 <div className="absolute inset-x-2 inset-y-2 z-50 bg-primary/10 border-2 border-dashed border-primary rounded-xl flex items-center justify-center backdrop-blur-[2px] pointer-events-none">
@@ -293,13 +244,41 @@ const ChatView = () => {
             )}
 
             {/* Main Chat Body + Collapsible Online Users Sidebar */}
-            <div className="flex-1 flex min-h-0 overflow-hidden">
-                {/* Left: Message Stream + Input */}
+            <div className="h-[calc(100vh-291px)] min-h-[260px] flex overflow-hidden shrink-0">
+                {/* Left: Chat Header + Message List */}
                 <div className="flex-1 flex flex-col min-w-0 min-h-0">
+                    {/* Chat Header */}
+                    <div className="h-11 px-4 border-b border-border bg-card/30 flex justify-between items-center shrink-0">
+                        <div className="text-sm font-bold flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
+                            串口对话
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleClearHistory}
+                                className="p-1.5 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 rounded-md transition-all"
+                                title="清空记录"
+                            >
+                                <Trash2 size={16} />
+                            </button>
+                            {!showUserList && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowUserList(true)}
+                                    className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+                                    title={`展开在线节点 (${onlineNodes.length})`}
+                                >
+                                    <PanelRightOpen size={16} />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
                     {/* Message List */}
                     <div
                         ref={scrollContainerRef}
-                        className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin scrollbar-thumb-border"
+                        className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin scrollbar-thumb-border min-w-0"
                     >
                         {historyHasMore && (
                             <div className="flex justify-center mb-4">
@@ -362,67 +341,21 @@ const ChatView = () => {
                         })}
                         <div ref={messagesEndRef} />
                     </div>
-
-                    {/* Input Area */}
-                    <div className="p-4 border-t border-border bg-card/30">
-                        <div className="flex items-end gap-2 max-w-5xl">
-                            <div className="flex-1 relative group">
-                                <textarea
-                                    ref={textareaRef}
-                                    value={input}
-                                    onChange={handleInput}
-                                    onKeyDown={handleKeyDown}
-                                    placeholder="输入消息... (Shift+Enter 换行)"
-                                    maxLength={10000}
-                                    className="w-full bg-input text-foreground rounded-xl p-3 min-h-[44px] max-h-[150px] resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 border border-border shadow-inner text-sm leading-relaxed block overflow-hidden hover:overflow-y-auto focus:overflow-y-auto transition-all"
-                                    rows={1}
-                                />
-                                {input.length > 1000 && (
-                                    <div className="absolute right-3 bottom-2 text-[10px] text-muted-foreground bg-background/80 px-1 rounded pointer-events-none">
-                                        {input.length} / 10000
-                                    </div>
-                                )}
-                            </div>
-
-                            <button
-                                onClick={handleSend}
-                                disabled={!input.trim()}
-                                className={cn(
-                                    "h-[44px] w-[44px] flex items-center justify-center rounded-xl transition-all shrink-0",
-                                    input.trim()
-                                        ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20 hover:bg-blue-700 hover:scale-105 active:scale-95"
-                                        : "bg-muted text-muted-foreground cursor-not-allowed"
-                                )}
-                            >
-                                <Send size={18} />
-                            </button>
-
-                            <button
-                                onClick={() => fileInputRef.current?.click()}
-                                className="h-[44px] w-[44px] flex items-center justify-center bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground rounded-xl transition-all shrink-0"
-                                title="选择文件"
-                            >
-                                <Paperclip size={20} />
-                            </button>
-                            <input
-                                type="file"
-                                ref={fileInputRef}
-                                onChange={(e) => {
-                                    handleFileSelect(Array.from(e.target.files));
-                                    e.target.value = ''; // Reset input to allow selecting same file again
-                                }}
-                                className="hidden"
-                                multiple
-                            />
-                        </div>
-                    </div>
                 </div>
 
                 {/* Right: Collapsible Online Nodes & Users Sidebar */}
                 {showUserList && (
-                    <aside className="w-48 shrink-0 border-l border-border bg-card/20 flex flex-col min-h-0">
-                        <div className="px-3 py-2 border-b border-border/60 text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
+                    <aside className="w-56 shrink-0 border-l border-border bg-card/20 flex flex-col min-h-0">
+                        <div className="h-11 px-3 border-b border-border bg-card/30 text-xs font-semibold text-muted-foreground flex items-center justify-between shrink-0">
                             <span>在线节点 ({onlineNodes.length})</span>
+                            <button
+                                type="button"
+                                onClick={() => setShowUserList(false)}
+                                className="p-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors"
+                                title="收起在线节点"
+                            >
+                                <PanelRightClose size={15} />
+                            </button>
                         </div>
                         <div className="flex-1 overflow-y-auto p-2 space-y-3 scrollbar-thin scrollbar-thumb-border">
                             {onlineNodes.length === 0 ? (
@@ -458,29 +391,22 @@ const ChatView = () => {
                                                         const isSelf = Boolean(node.isLocal && clientIdentity?.ip && ip === clientIdentity.ip);
 
                                                         const labelContent = (
-                                                            <>
-                                                                <span className="truncate flex-1 min-w-0">
-                                                                    {nick ? (
-                                                                        <>
-                                                                            <span>{nick}</span>
-                                                                            {ip && (
-                                                                                <span className="text-[10px] text-muted-foreground/60 font-mono ml-1">
-                                                                                    ({ip})
-                                                                                </span>
-                                                                            )}
-                                                                        </>
-                                                                    ) : (
-                                                                        <span className="font-mono text-[11px]">
-                                                                            {ip || '访客'}
-                                                                        </span>
-                                                                    )}
-                                                                </span>
-                                                                {isSelf && (
-                                                                    <span className="text-[10px] text-muted-foreground/60 shrink-0">
-                                                                        我
+                                                            <span className="truncate flex-1 min-w-0">
+                                                                {nick ? (
+                                                                    <>
+                                                                        <span>{nick}</span>
+                                                                        {ip && (
+                                                                            <span className="text-[10px] text-muted-foreground/60 font-mono ml-1">
+                                                                                ({ip})
+                                                                            </span>
+                                                                        )}
+                                                                    </>
+                                                                ) : (
+                                                                    <span className="font-mono text-[11px]">
+                                                                        {ip || '访客'}
                                                                     </span>
                                                                 )}
-                                                            </>
+                                                            </span>
                                                         );
 
                                                         if (isSelf || !mentionTarget) {
@@ -512,8 +438,78 @@ const ChatView = () => {
                                 })
                             )}
                         </div>
+                        <div className="px-3 py-2 border-t border-border/60 bg-card/30 flex items-center gap-1.5 shrink-0">
+                            <label
+                                htmlFor="chat-nickname-input"
+                                className="text-[11px] font-medium text-muted-foreground shrink-0 select-none"
+                            >
+                                昵称：
+                            </label>
+                            <input
+                                id="chat-nickname-input"
+                                type="text"
+                                value={nickname}
+                                onChange={(e) => setNickname(e.target.value)}
+                                placeholder="输入昵称..."
+                                className="flex-1 min-w-0 max-w-[136px] bg-background text-foreground border border-border/70 text-xs px-2 py-1 rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
+                            />
+                        </div>
                     </aside>
                 )}
+            </div>
+
+            {/* Input Area */}
+            <div className="p-4 border-t border-border bg-card/30 shrink-0">
+                <div className="flex items-end gap-2 w-full">
+                    <div className="flex-1 relative group">
+                        <textarea
+                            ref={textareaRef}
+                            value={input}
+                            onChange={handleInput}
+                            onKeyDown={handleKeyDown}
+                            placeholder="输入消息... (Shift+Enter 换行)"
+                            maxLength={10000}
+                            className="w-full bg-input text-foreground rounded-xl px-3 py-[10px] h-[44px] min-h-[44px] max-h-[320px] resize-y focus:outline-none focus:ring-2 focus:ring-primary/20 border border-border shadow-inner text-sm leading-[22px] block overflow-y-auto transition-shadow"
+                            rows={1}
+                        />
+                        {input.length > 1000 && (
+                            <div className="absolute right-5 bottom-1.5 text-[10px] text-muted-foreground bg-background/80 px-1 rounded pointer-events-none">
+                                {input.length} / 10000
+                            </div>
+                        )}
+                    </div>
+
+                    <button
+                        onClick={handleSend}
+                        disabled={!input.trim()}
+                        className={cn(
+                            "h-[44px] w-[44px] flex items-center justify-center rounded-xl transition-all shrink-0",
+                            input.trim()
+                                ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20 hover:bg-blue-700 hover:scale-105 active:scale-95"
+                                : "bg-muted text-muted-foreground cursor-not-allowed"
+                        )}
+                    >
+                        <Send size={18} />
+                    </button>
+
+                    <button
+                        onClick={() => fileInputRef.current?.click()}
+                        className="h-[44px] w-[44px] flex items-center justify-center bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground rounded-xl transition-all shrink-0"
+                        title="选择文件"
+                    >
+                        <Paperclip size={20} />
+                    </button>
+                    <input
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={(e) => {
+                            handleFileSelect(Array.from(e.target.files));
+                            e.target.value = ''; // Reset input to allow selecting same file again
+                        }}
+                        className="hidden"
+                        multiple
+                    />
+                </div>
             </div>
         </div>
     );

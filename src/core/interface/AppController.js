@@ -893,6 +893,10 @@ class AppController extends EventEmitter {
             appLogger.error('Failed to read config file for status', e);
         }
 
+        // 脱敏安全字段，仅告知是否仍为默认密码
+        const hasCustomPassword = Boolean(fileConfig.security && fileConfig.security.adminPasswordHash);
+        fileConfig.security = { isDefault: !hasCustomPassword };
+
         return {
             // Runtime Status
             connected: this.bridge.isConnected,
@@ -1047,6 +1051,74 @@ class AppController extends EventEmitter {
             fs.writeFileSync(configPath, JSON.stringify(currentConfig, null, 2), 'utf8');
         } catch (err) {
             appLogger.warn('Failed to persist ipUsers:', err.message);
+        }
+    }
+
+    // =========================================================================
+    // 设置页简单管理密码校验与修改
+    // =========================================================================
+
+    _hashAdminPassword(password) {
+        const crypto = require('crypto');
+        return crypto.createHash('sha256').update(String(password), 'utf8').digest('hex');
+    }
+
+    _getAdminPasswordHash() {
+        try {
+            const fs = require('fs');
+            const path = require('path');
+            const configPath = path.join(process.cwd(), 'config', 'default.json');
+            if (fs.existsSync(configPath)) {
+                const currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                return (currentConfig.security && currentConfig.security.adminPasswordHash) || '';
+            }
+        } catch (err) {
+            appLogger.warn('Failed to read adminPasswordHash:', err.message);
+        }
+        return '';
+    }
+
+    verifyAdminPassword(password) {
+        const storedHash = this._getAdminPasswordHash();
+        const isDefault = !storedHash;
+        if (typeof password !== 'string' || !password) {
+            return { valid: false, isDefault };
+        }
+        const crypto = require('crypto');
+        const expectedHash = storedHash || this._hashAdminPassword('admin');
+        const inputHash = this._hashAdminPassword(password);
+        const expectedBuf = Buffer.from(expectedHash, 'utf8');
+        const inputBuf = Buffer.from(inputHash, 'utf8');
+        const valid = expectedBuf.length === inputBuf.length && crypto.timingSafeEqual(expectedBuf, inputBuf);
+        return { valid, isDefault };
+    }
+
+    changeAdminPassword(currentPassword, newPassword) {
+        const { valid } = this.verifyAdminPassword(currentPassword);
+        if (!valid) {
+            return { success: false, status: 401, error: '当前密码错误' };
+        }
+        if (typeof newPassword !== 'string' || newPassword.length < 4) {
+            return { success: false, status: 400, error: '新密码长度不能少于 4 位' };
+        }
+
+        try {
+            const fs = require('fs');
+            const path = require('path');
+            const configPath = path.join(process.cwd(), 'config', 'default.json');
+            let currentConfig = {};
+            if (fs.existsSync(configPath)) {
+                currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            }
+            currentConfig.security = {
+                ...(currentConfig.security || {}),
+                adminPasswordHash: this._hashAdminPassword(newPassword)
+            };
+            fs.writeFileSync(configPath, JSON.stringify(currentConfig, null, 2), 'utf8');
+            return { success: true };
+        } catch (err) {
+            appLogger.error('Failed to persist adminPasswordHash:', err);
+            return { success: false, status: 500, error: '保存密码失败' };
         }
     }
 

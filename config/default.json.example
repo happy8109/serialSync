@@ -84,5 +84,8 @@
       "127.0.0.1:3389"
     ],
     "clientTunnels": []
+  },
+  "security": {
+    "adminPasswordHash": ""
   }
 }

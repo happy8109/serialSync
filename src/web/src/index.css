@@ -92,4 +92,8 @@
   .scrollbar-track-transparent::-webkit-scrollbar-track {
     background: transparent;
   }
+
+  .scrollbar-gutter-both {
+    scrollbar-gutter: stable both-edges;
+  }
 }

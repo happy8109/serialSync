@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Settings, Activity, Zap, Cpu, Cable } from 'lucide-react';
+import { Settings, Cable, MessageSquare, Server } from 'lucide-react';
 import useAppStore from '../store/appStore';
 import { cn } from '../lib/utils';
 import SettingsModal from '../features/settings/SettingsModal';
 
-const MainLayout = ({ children }) => {
+const MainLayout = ({ children, activeTab = 'chat', onTabChange }) => {
     const { isConnected, linkReady, port, baudRate, stats, config, relayStatus } = useAppStore();
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -19,99 +19,135 @@ const MainLayout = ({ children }) => {
             : "bg-red-500");
 
     let statusLabel = 'DISCONNECTED';
+    let fullStatusLabel = 'DISCONNECTED';
     let baudLabel = 'Disconnected';
     if (isConnected && linkReady) {
-        statusLabel = relayReady ? `${port} · LAN 中继在线` : port;
+        statusLabel = relayReady ? `${port} · LAN` : port;
+        fullStatusLabel = relayReady ? `${port} · LAN 中继在线` : port;
         baudLabel = baudRate ? `${baudRate} bps` : '-- bps';
     } else if (relayReady) {
         statusLabel = 'LAN 中继在线';
+        fullStatusLabel = 'LAN 中继在线';
         baudLabel = isConnected
             ? `${port} · ${baudRate ? `${baudRate} bps` : '-- bps'}`
             : '无串口';
     } else if (isConnected) {
         statusLabel = `${port} (等待对端)`;
+        fullStatusLabel = statusLabel;
         baudLabel = baudRate ? `${baudRate} bps` : '-- bps';
     }
 
-    return (
-        <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">
-            {/* Header */}
-            <header className="h-14 border-b border-border bg-card flex items-center justify-between px-4 shrink-0 shadow-sm z-10">
-                <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-primary-foreground shadow-sm">
-                        <Cable size={20} />
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <h1 className="font-bold text-lg tracking-tight">SerialSync</h1>
-                        <span className="text-xs font-normal text-muted-foreground">v{__APP_VERSION__}</span>
-                        {config?.identity?.nodeName && (
-                            <span
-                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium bg-primary/10 text-primary border border-primary/20"
-                                title={config?.identity?.nodeId ? `物理真ID (不可变): ${config.identity.nodeId}` : undefined}
-                            >
-                                <span>{config.identity.nodeName}</span>
-                                {config?.identity?.nodeId && (
-                                    <span className="font-mono text-[10px] opacity-65 font-normal">
-                                        ({config.identity.nodeId})
-                                    </span>
-                                )}
-                            </span>
-                        )}
-                    </div>
-                </div>
+    const statusTooltip = isConnected
+        ? `${fullStatusLabel} | ${baudLabel} | RX: ${(stats.rxBytes / 1024).toFixed(1)} KB | TX: ${(stats.txBytes / 1024).toFixed(1)} KB${stats.crcErrors > 0 ? ` | ERR: ${stats.crcErrors}` : ''}`
+        : `${fullStatusLabel} | ${baudLabel}`;
 
-                <div className="flex items-center gap-4">
-                    <div className="flex items-center gap-4 text-xs font-mono text-muted-foreground">
-                        {isConnected && (
-                            <>
-                                <div className="flex items-center gap-3 px-2 py-1 bg-muted/30 rounded border border-border/30">
-                                    <span className="flex items-center gap-1">
-                                        <span className="text-green-500">RX:</span> {(stats.rxBytes / 1024).toFixed(1)} KB
-                                    </span>
-                                    <span className="w-px h-3 bg-border/50"></span>
-                                    <span className="flex items-center gap-1">
-                                        <span className="text-blue-500">TX:</span> {(stats.txBytes / 1024).toFixed(1)} KB
-                                    </span>
-                                    {stats.crcErrors > 0 && (
+    return (
+        <div className="h-screen overflow-y-auto bg-muted/20 text-foreground font-sans scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent scrollbar-gutter-both">
+            <div className="max-w-6xl mx-auto w-full min-h-full flex flex-col border-x border-border bg-background shadow-sm">
+                {/* Header */}
+                <header className="h-16 border-b border-border bg-card px-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0 justify-self-start">
+                        <div className="w-7 h-7 bg-primary rounded-lg flex items-center justify-center text-primary-foreground shadow-sm shrink-0">
+                            <Cable size={17} />
+                        </div>
+                        <div className="flex items-center gap-2 min-w-0">
+                            <h1 className="font-bold text-base tracking-tight shrink-0">SerialSync</h1>
+                            <span className="text-[11px] font-normal text-muted-foreground shrink-0">v{__APP_VERSION__}</span>
+                            {config?.identity?.nodeName && (
+                                <span
+                                    className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md bg-muted/40 border border-border/60 text-[11px] min-w-0"
+                                    title={config?.identity?.nodeId ? `${config.identity.nodeName} | 物理真ID (不可变): ${config.identity.nodeId}` : config.identity.nodeName}
+                                >
+                                    <span className="font-medium text-primary truncate">{config.identity.nodeName}</span>
+                                    {config?.identity?.nodeId && (
                                         <>
-                                            <span className="w-px h-3 bg-border/50"></span>
-                                            <span className="text-red-500">ERR: {stats.crcErrors}</span>
+                                            <span className="w-px h-3 bg-border/60 shrink-0"></span>
+                                            <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                                                {config.identity.nodeId}
+                                            </span>
                                         </>
                                     )}
-                                </div>
-                            </>
-                        )}
-                        <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-full border border-border/50">
-                            <div
-                                className={cn(
-                                    "w-2.5 h-2.5 rounded-full transition-colors",
-                                    indicatorClass
-                                )}
-                            />
-                            <span className="font-medium">
-                                {statusLabel}
-                            </span>
-                            <span className="w-px h-3 bg-border/50 mx-1"></span>
-                            <span className="text-muted-foreground/70">
-                                {baudLabel}
-                            </span>
+                                </span>
+                            )}
                         </div>
                     </div>
 
-                    <button
-                        onClick={() => setIsSettingsOpen(true)}
-                        className="p-2 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
-                        title="设置"
-                    >
-                        <Settings size={20} />
-                    </button>
-                </div>
-            </header>
+                    {onTabChange ? (
+                        <div className="justify-self-center flex items-center p-0.5 rounded-lg bg-muted/60 border border-border/60 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => onTabChange('chat')}
+                                className={cn(
+                                    "flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-all",
+                                    activeTab === 'chat'
+                                        ? "bg-background text-foreground shadow-sm border border-border/50"
+                                        : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                <MessageSquare size={14} />
+                                <span>聊天</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onTabChange('tools')}
+                                className={cn(
+                                    "flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-all",
+                                    activeTab === 'tools'
+                                        ? "bg-background text-foreground shadow-sm border border-border/50"
+                                        : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                <Server size={14} />
+                                <span>API 服务</span>
+                            </button>
+                        </div>
+                    ) : <div />}
 
-            {/* Main Content Area */}
-            <main className="flex-1 min-h-0 relative">
-                {children}
-            </main>
+                    <div className="flex items-center gap-2 shrink-0 justify-self-end">
+                        <div
+                            className="inline-flex items-center gap-2 h-7 px-2.5 rounded-md bg-muted/40 border border-border/60 text-[11px] font-mono text-muted-foreground"
+                            title={statusTooltip}
+                        >
+                            <div
+                                className={cn(
+                                    "w-2 h-2 rounded-full transition-colors shrink-0",
+                                    indicatorClass
+                                )}
+                            />
+                            <span className="font-medium text-foreground/90 whitespace-nowrap">
+                                {statusLabel}
+                            </span>
+                            <span className="hidden sm:inline w-px h-3 bg-border/60 shrink-0"></span>
+                            <span className="hidden sm:inline text-muted-foreground/80 whitespace-nowrap">
+                                {baudLabel}
+                            </span>
+                            {isConnected && (
+                                <span className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap">
+                                    <span className="w-px h-3 bg-border/60 shrink-0"></span>
+                                    <span className="text-green-600 dark:text-green-400">↓{(stats.rxBytes / 1024).toFixed(1)}K</span>
+                                    <span className="text-blue-600 dark:text-blue-400">↑{(stats.txBytes / 1024).toFixed(1)}K</span>
+                                    {stats.crcErrors > 0 && (
+                                        <span className="text-red-500">E:{stats.crcErrors}</span>
+                                    )}
+                                </span>
+                            )}
+                        </div>
+
+                        <button
+                            onClick={() => setIsSettingsOpen(true)}
+                            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
+                            title="设置"
+                        >
+                            <Settings size={18} />
+                        </button>
+                    </div>
+                </header>
+
+                {/* Main Content Area */}
+                <main className="flex-1 min-h-0 relative flex flex-col">
+                    {children}
+                </main>
+            </div>
 
             <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
         </div>

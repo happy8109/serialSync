@@ -4,9 +4,9 @@
 # 用途：将当前用户（或指定用户）加入 dialout 用户组，解决 /dev/ttyUSB*、/dev/ttyACM*、
 #       /dev/ttyS* 等串口设备打开时报 EACCES: permission denied 的问题。
 # 用法：
-#   chmod +x setup-serial.sh
-#   ./setup-serial.sh           # 为当前登录用户授权
+#   ./setup-serial.sh           # 为当前登录用户授权（无需手动 chmod）
 #   ./setup-serial.sh <用户名>  # 为指定用户授权
+#   （若通过压缩包等非 Git 方式拷贝且无执行权限，可直接运行：bash setup-serial.sh）
 # ==============================================================================
 
 set -euo pipefail
@@ -18,6 +18,11 @@ TARGET_USER="${1:-${SUDO_USER:-$(id -un)}}"
 
 if ! id "$TARGET_USER" >/dev/null 2>&1; then
   echo "[错误] 用户 '$TARGET_USER' 不存在。" >&2
+  exit 1
+fi
+
+if ! [[ "$TARGET_USER" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  echo "[错误] 用户名 '$TARGET_USER' 包含非法字符。" >&2
   exit 1
 fi
 
@@ -41,12 +46,15 @@ else
   echo "[执行] 正在将用户 '$TARGET_USER' 加入 '$SERIAL_GROUP' 用户组..."
   if [ "$(id -u)" -eq 0 ]; then
     usermod -aG "$SERIAL_GROUP" "$TARGET_USER"
+  elif command -v sudo >/dev/null 2>&1 && id -nG "$(id -un)" | tr ' ' '\n' | grep -qx "sudo"; then
+    sudo usermod -aG "$SERIAL_GROUP" "$TARGET_USER"
   else
-    if ! command -v sudo >/dev/null 2>&1; then
-      echo "[错误] 当前非 root 用户且未安装 sudo，请切换 root 后执行：usermod -aG $SERIAL_GROUP $TARGET_USER" >&2
+    if ! command -v su >/dev/null 2>&1; then
+      echo "[错误] 当前用户无 sudo 权限且未找到 su，请切换 root 后执行：usermod -aG $SERIAL_GROUP $TARGET_USER" >&2
       exit 1
     fi
-    sudo usermod -aG "$SERIAL_GROUP" "$TARGET_USER"
+    echo "[提示] 需要管理员权限，请输入 root 密码："
+    su -c "usermod -aG '$SERIAL_GROUP' '$TARGET_USER'"
   fi
   echo "[完成] 已成功将 '$TARGET_USER' 加入 '$SERIAL_GROUP' 组。"
 fi

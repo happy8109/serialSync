@@ -1,9 +1,31 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, X, Wifi, Save, Power, Zap, Activity, Network, Shield, Plus, Trash2, Radio } from 'lucide-react';
+import { Settings, X, Wifi, Save, Power, Zap, Activity, Network, Shield, Plus, Trash2, Radio, Lock, Check } from 'lucide-react';
 import useAppStore from '../../store/appStore';
 
+const SETTINGS_UNLOCK_KEY = 'serialsync_settings_unlocked';
+
 const SettingsModal = ({ isOpen, onClose }) => {
-    const { port: currentPort, isConnected } = useAppStore();
+    const { port: currentPort, isConnected, config } = useAppStore();
+    const [isUnlocked, setIsUnlocked] = useState(() => {
+        try {
+            return sessionStorage.getItem(SETTINGS_UNLOCK_KEY) === '1';
+        } catch (_) {
+            return false;
+        }
+    });
+    const [unlockPassword, setUnlockPassword] = useState('');
+    const [unlockError, setUnlockError] = useState('');
+    const [verifying, setVerifying] = useState(false);
+    const [isDefaultPassword, setIsDefaultPassword] = useState(true);
+    const [passwordForm, setPasswordForm] = useState({
+        currentPassword: '',
+        newPassword: '',
+        confirmPassword: ''
+    });
+    const [passwordError, setPasswordError] = useState('');
+    const [passwordSuccess, setPasswordSuccess] = useState(false);
+    const [changingPassword, setChangingPassword] = useState(false);
+
     const [ports, setPorts] = useState([]);
     const [loading, setLoading] = useState(false);
     const [baudRateOptions, setBaudRateOptions] = useState([9600, 19200, 38400, 57600, 115200, 128000, 230400, 460800, 576000, 921600]);
@@ -26,11 +48,20 @@ const SettingsModal = ({ isOpen, onClose }) => {
     });
 
     useEffect(() => {
-        if (isOpen) {
+        if (!isOpen) {
+            setUnlockPassword('');
+            setUnlockError('');
+            setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+            setPasswordError('');
+            setPasswordSuccess(false);
+            return;
+        }
+        setIsDefaultPassword(config?.security?.isDefault !== false);
+        if (isUnlocked) {
             fetchPorts();
             fetchCurrentStatus();
         }
-    }, [isOpen]);
+    }, [isOpen, isUnlocked, config]);
 
     const fetchPorts = async () => {
         try {
@@ -130,6 +161,10 @@ const SettingsModal = ({ isOpen, onClose }) => {
                 webPort: webVals.port || 5173
             });
 
+            if (cfg.security && typeof cfg.security.isDefault === 'boolean') {
+                setIsDefaultPassword(cfg.security.isDefault);
+            }
+
         } catch (err) {
             console.error('Failed to fetch status:', err);
         } finally {
@@ -137,7 +172,7 @@ const SettingsModal = ({ isOpen, onClose }) => {
         }
     };
 
-    const [activeTab, setActiveTab] = useState('connection'); // 'connection' | 'network' | 'tunnel' | 'transfer' | 'system'
+    const [activeTab, setActiveTab] = useState('connection'); // 'connection' | 'network' | 'tunnel' | 'transfer' | 'system' | 'security'
 
     const [identityConfig, setIdentityConfig] = useState({
         network: '',
@@ -185,10 +220,10 @@ const SettingsModal = ({ isOpen, onClose }) => {
     };
 
     useEffect(() => {
-        if (isOpen) {
+        if (isOpen && isUnlocked) {
             fetchIpUsers();
         }
-    }, [isOpen]);
+    }, [isOpen, isUnlocked]);
 
     const handleAddIpUser = async () => {
         if (!newIpUser.ip.trim() || !newIpUser.username.trim()) return;
@@ -398,6 +433,140 @@ const SettingsModal = ({ isOpen, onClose }) => {
         }
     };
 
+    const handleUnlock = async (e) => {
+        e.preventDefault();
+        if (!unlockPassword) {
+            setUnlockError('请输入管理密码');
+            return;
+        }
+        setVerifying(true);
+        setUnlockError('');
+        try {
+            const res = await fetch('/api/settings/verify-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: unlockPassword })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                try {
+                    sessionStorage.setItem(SETTINGS_UNLOCK_KEY, '1');
+                } catch (_) { /* ignore */ }
+                setIsUnlocked(true);
+                setUnlockPassword('');
+                setUnlockError('');
+            } else {
+                setUnlockError(data.error || '管理密码错误');
+            }
+        } catch (err) {
+            setUnlockError('验证请求失败: ' + err.message);
+        } finally {
+            setVerifying(false);
+        }
+    };
+
+    const handleChangePassword = async (e) => {
+        e.preventDefault();
+        setPasswordError('');
+        setPasswordSuccess(false);
+
+        if (!passwordForm.currentPassword) {
+            setPasswordError('请输入当前密码');
+            return;
+        }
+        if (passwordForm.newPassword.length < 4) {
+            setPasswordError('新密码长度不能少于 4 位');
+            return;
+        }
+        if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+            setPasswordError('两次输入的新密码不一致');
+            return;
+        }
+
+        setChangingPassword(true);
+        try {
+            const res = await fetch('/api/settings/change-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    currentPassword: passwordForm.currentPassword,
+                    newPassword: passwordForm.newPassword
+                })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                setIsDefaultPassword(false);
+                setPasswordSuccess(true);
+                setTimeout(() => setPasswordSuccess(false), 3000);
+            } else {
+                setPasswordError(data.error || '修改密码失败');
+            }
+        } catch (err) {
+            setPasswordError('请求失败: ' + err.message);
+        } finally {
+            setChangingPassword(false);
+        }
+    };
+
+    if (!isUnlocked) {
+        return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+                <div className="bg-card w-[380px] rounded-lg shadow-lg border border-border flex flex-col animate-in fade-in zoom-in duration-200">
+                    <div className="flex items-center justify-between p-4 border-b border-border">
+                        <h2 className="text-base font-semibold flex items-center gap-2">
+                            <Lock size={18} className="text-primary" />
+                            管理员验证
+                        </h2>
+                        <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
+                            <X size={18} />
+                        </button>
+                    </div>
+                    <form onSubmit={handleUnlock} className="p-5 space-y-4">
+                        <div className="space-y-1.5">
+                            <label className="text-sm font-medium">管理密码</label>
+                            <input
+                                type="password"
+                                autoFocus
+                                value={unlockPassword}
+                                onChange={(e) => {
+                                    setUnlockPassword(e.target.value);
+                                    if (unlockError) setUnlockError('');
+                                }}
+                                placeholder="请输入设置管理密码"
+                                className="w-full px-3 py-2 rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                            />
+                            {isDefaultPassword && (
+                                <p className="text-xs text-muted-foreground">
+                                    初始默认密码为 <span className="font-mono font-medium text-foreground">admin</span>，进入后可在「管理密码」中修改
+                                </p>
+                            )}
+                            {unlockError && (
+                                <p className="text-xs text-destructive">{unlockError}</p>
+                            )}
+                        </div>
+                        <div className="flex justify-end gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="px-4 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+                            >
+                                取消
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={verifying}
+                                className="px-4 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-primary/90 disabled:opacity-50"
+                            >
+                                {verifying ? '验证中...' : '解锁设置'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
             <div className="bg-card w-[680px] rounded-lg shadow-lg border border-border flex flex-col animate-in fade-in zoom-in duration-200 max-h-[90vh]">
@@ -458,6 +627,16 @@ const SettingsModal = ({ isOpen, onClose }) => {
                             }`}
                     >
                         系统选项
+                    </button>
+                    <button
+                        onClick={() => setActiveTab('security')}
+                        className={`px-3 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors flex items-center gap-1.5 ${activeTab === 'security'
+                            ? 'border-primary text-primary'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                            }`}
+                    >
+                        <Lock size={14} />
+                        管理密码
                     </button>
                 </div>
 
@@ -1227,17 +1406,98 @@ const SettingsModal = ({ isOpen, onClose }) => {
                             </div>
                         </div>
                     )}
+
+                    {activeTab === 'security' && (
+                        <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-200">
+                            <div className="space-y-1">
+                                <h3 className="text-sm font-medium flex items-center gap-2">
+                                    <Shield size={16} className="text-primary" />
+                                    修改系统设置管理密码
+                                </h3>
+                                <p className="text-xs text-muted-foreground">
+                                    用于防止误打开或误修改系统核心配置。密码以哈希形式本地保存，至少 4 位字符。
+                                </p>
+                            </div>
+
+                            <form onSubmit={handleChangePassword} className="space-y-4 max-w-sm">
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-medium">当前密码</label>
+                                    <input
+                                        type="password"
+                                        value={passwordForm.currentPassword}
+                                        onChange={(e) => {
+                                            setPasswordForm({ ...passwordForm, currentPassword: e.target.value });
+                                            if (passwordError) setPasswordError('');
+                                        }}
+                                        placeholder={isDefaultPassword ? '默认密码为 admin' : '请输入当前管理密码'}
+                                        className="w-full px-3 py-2 rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-medium">新密码</label>
+                                    <input
+                                        type="password"
+                                        value={passwordForm.newPassword}
+                                        onChange={(e) => {
+                                            setPasswordForm({ ...passwordForm, newPassword: e.target.value });
+                                            if (passwordError) setPasswordError('');
+                                        }}
+                                        placeholder="至少 4 位字符"
+                                        className="w-full px-3 py-2 rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-medium">确认新密码</label>
+                                    <input
+                                        type="password"
+                                        value={passwordForm.confirmPassword}
+                                        onChange={(e) => {
+                                            setPasswordForm({ ...passwordForm, confirmPassword: e.target.value });
+                                            if (passwordError) setPasswordError('');
+                                        }}
+                                        placeholder="请再次输入新密码"
+                                        className="w-full px-3 py-2 rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                    />
+                                </div>
+
+                                {passwordError && (
+                                    <p className="text-xs text-destructive">{passwordError}</p>
+                                )}
+
+                                <div className="flex items-center gap-3 pt-2">
+                                    <button
+                                        type="submit"
+                                        disabled={changingPassword}
+                                        className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
+                                    >
+                                        <Lock size={15} />
+                                        {changingPassword ? '更新中...' : '更新密码'}
+                                    </button>
+                                    {passwordSuccess && (
+                                        <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
+                                            <Check size={14} />
+                                            密码已更新
+                                        </span>
+                                    )}
+                                </div>
+                            </form>
+                        </div>
+                    )}
                 </div>
 
                 {/* Footer */}
                 <div className="p-4 border-t border-border flex justify-between gap-2 bg-muted/50 rounded-b-lg">
-                    <button
-                        onClick={handleRestoreDefaults}
-                        className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground border border-transparent hover:border-border rounded-md transition-colors"
-                        title="恢复为默认推荐设置"
-                    >
-                        恢复默认
-                    </button>
+                    {activeTab !== 'security' ? (
+                        <button
+                            onClick={handleRestoreDefaults}
+                            className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground border border-transparent hover:border-border rounded-md transition-colors"
+                            title="恢复为默认推荐设置"
+                        >
+                            恢复默认
+                        </button>
+                    ) : <div />}
                     <div className="flex gap-2">
                         <button
                             onClick={onClose}
@@ -1245,13 +1505,15 @@ const SettingsModal = ({ isOpen, onClose }) => {
                         >
                             关闭
                         </button>
-                        <button
-                            onClick={handleSave}
-                            className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-primary/90 flex items-center gap-2"
-                        >
-                            <Save size={16} />
-                            保存配置
-                        </button>
+                        {activeTab !== 'security' && (
+                            <button
+                                onClick={handleSave}
+                                className="px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-primary/90 flex items-center gap-2"
+                            >
+                                <Save size={16} />
+                                保存配置
+                            </button>
+                        )}
                     </div>
                 </div>
             </div>

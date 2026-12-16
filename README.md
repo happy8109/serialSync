@@ -36,9 +36,9 @@ npm install
 ### Linux (Debian 13) 串口权限授权
 在 Debian 13 等 Linux 系统中，普通用户默认无权访问 `/dev/ttyUSB*`、`/dev/ttyACM*`、`/dev/ttyS*` 等串口设备（归属 `dialout` 组）。新部署时可运行脚本一键为当前用户授权：
 ```bash
-chmod +x scripts/grant-serial-permission.sh
-./scripts/grant-serial-permission.sh
-# 或为指定用户授权：./scripts/grant-serial-permission.sh <用户名>
+./setup-serial.sh
+# 若非 Git 克隆导致无执行权限，可直接运行：bash setup-serial.sh
+# 或为指定用户授权：./setup-serial.sh <用户名>
 ```
 > [!IMPORTANT]
 > 授权后需**重新登录**（或重启系统）使组权限全局生效；若仅在当前终端临时验证，可执行 `newgrp dialout`。
@@ -83,7 +83,7 @@ npm run clean    # 杀掉 Node 进程并清理 node_modules
 serial-sync/
 ├── config/             # 系统配置文件
 ├── docs/               # 详细手册与设计文档
-├── scripts/            # 工具脚本 (含 clean.js、clean.ps1、grant-serial-permission.sh、test-source-server.js 等)
+├── scripts/            # 工具脚本 (含 clean.js、clean.ps1、test-source-server.js 等)
 ├── src/
 │   ├── core/           # 核心协议与业务引擎 (interface, router, services, transport)
 │   ├── server/         # API Server 逻辑 (Express & WebSocket)
@@ -93,6 +93,7 @@ serial-sync/
 │   ├── index.js        # 核心服务入口
 │   └── launcher.js     # 开发模式多进程启动器
 ├── ecosystem.config.js # PM2 生产部署配置
+├── setup-serial.sh     # Debian/Linux 串口权限一键授权脚本
 └── package.json        # 项目配置与自动化钩子
 ```
 

@@ -41,7 +41,7 @@ const LogColumn = ({ title, logs, color, className }) => {
     );
 };
 
-const LiveTaskStream = () => {
+const LiveTaskStream = ({ group = 'all' }) => {
     const { logs } = useAppStore();
 
     // Filter logs for each category
@@ -52,32 +52,45 @@ const LiveTaskStream = () => {
 
     return (
         <div className="h-full bg-muted/10 border-b border-border flex flex-col min-h-0">
-            {/* 使用与 App.jsx 完全一致的栅格布局以保证对齐 */}
-            <div className="flex-1 grid grid-cols-12 h-full min-h-0">
-
-                {/* 左半部分 (对应 Chat 区) */}
-                <div className="col-span-6 border-r border-border min-w-0 grid grid-cols-2 min-h-0">
+            {group === 'chat' && (
+                <div className="flex-1 grid grid-cols-2 h-full min-h-0">
                     <LogColumn title="System" logs={systemLogs} color="bg-gray-400" className="border-r border-border/50" />
                     <LogColumn title="File Transfer" logs={fileLogs} color="bg-yellow-500" />
                 </div>
+            )}
 
-                {/* 右半部分 (对应 Tools 区) */}
-                <div className="col-span-6 min-w-0 flex min-h-0">
-                    <LogColumn
-                        title="API Proxy"
-                        logs={apiLogs}
-                        color="bg-blue-500"
-                        className="border-r border-border/50 flex-none w-[calc(50%+1px)]"
-                    />
-                    <LogColumn
-                        title="File Sync"
-                        logs={syncLogs}
-                        color="bg-indigo-500"
-                        className="flex-1"
-                    />
+            {group === 'tools' && (
+                <div className="flex-1 grid grid-cols-2 h-full min-h-0">
+                    <LogColumn title="API Proxy" logs={apiLogs} color="bg-blue-500" className="border-r border-border/50" />
+                    <LogColumn title="File Sync" logs={syncLogs} color="bg-indigo-500" />
                 </div>
+            )}
 
-            </div>
+            {group === 'all' && (
+                <div className="flex-1 grid grid-cols-12 h-full min-h-0">
+                    {/* 左半部分 (对应 Chat 区) */}
+                    <div className="col-span-6 border-r border-border min-w-0 grid grid-cols-2 min-h-0">
+                        <LogColumn title="System" logs={systemLogs} color="bg-gray-400" className="border-r border-border/50" />
+                        <LogColumn title="File Transfer" logs={fileLogs} color="bg-yellow-500" />
+                    </div>
+
+                    {/* 右半部分 (对应 Tools 区) */}
+                    <div className="col-span-6 min-w-0 flex min-h-0">
+                        <LogColumn
+                            title="API Proxy"
+                            logs={apiLogs}
+                            color="bg-blue-500"
+                            className="border-r border-border/50 flex-none w-[calc(50%+1px)]"
+                        />
+                        <LogColumn
+                            title="File Sync"
+                            logs={syncLogs}
+                            color="bg-indigo-500"
+                            className="flex-1"
+                        />
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

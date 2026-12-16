@@ -116,6 +116,25 @@ class ApiServer {
             }
         });
 
+        // 4.1. 设置页管理密码校验与修改
+        router.post('/settings/verify-password', (req, res) => {
+            const { password } = req.body || {};
+            const result = this.controller.verifyAdminPassword(password);
+            if (!result.valid) {
+                return res.status(401).json({ success: false, error: '管理密码错误' });
+            }
+            res.json({ success: true });
+        });
+
+        router.post('/settings/change-password', (req, res) => {
+            const { currentPassword, newPassword } = req.body || {};
+            const result = this.controller.changeAdminPassword(currentPassword, newPassword);
+            if (!result.success) {
+                return res.status(result.status || 400).json({ success: false, error: result.error });
+            }
+            res.json({ success: true });
+        });
+
         // 4.5. 触发系统重启（智能适配运行模式）
         router.post('/system/restart', (req, res) => {
             res.json({ success: true, message: 'Restarting...' });

@@ -5,14 +5,21 @@
 ---
 
 ## 📌 当前进行中任务基准 (Active Context)
-- **当前核心主线**：服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代（Virtual Port）、统一 `RouteEngine` 聊天文件分块拉取（`0x50–0x53`）
-- **当前版本基准**：`3.0.14`
+- **当前核心主线**：居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代
+- **当前版本基准**：`3.0.15`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性演进：居中双 Tab 布局重构、系统设置管理密码与串口授权脚本优化 (v3.0.15)]
+- **改造概述**：
+  - **居中双 Tab 布局与零抖动滚动（[MainLayout.jsx](file:///e:/nodejs/serialSync/src/web/src/layout/MainLayout.jsx)、[App.jsx](file:///e:/nodejs/serialSync/src/web/src/App.jsx)、[LiveTaskStream.jsx](file:///e:/nodejs/serialSync/src/web/src/features/dashboard/LiveTaskStream.jsx)、[index.css](file:///e:/nodejs/serialSync/src/web/src/index.css)）**：将原 6:6 左右分屏从中心拆分为 `聊天` 与 `API 服务` 两个一级 Tab 并保留挂载状态；顶栏与内容区统一收拢至 `max-w-6xl` 居中容器，顶栏采用 `h-16` 与 `grid-cols-[1fr_auto_1fr]` 保证 Tab 胶囊绝对居中，左右节点徽章与连接状态胶囊统一为 `h-7` 紧凑样式；底部 `LiveTaskStream` 按 `group`（`chat` / `tools`）拆分为对应两组两栏；新增 `.scrollbar-gutter-both`（`scrollbar-gutter: stable both-edges`）消除外层垂直滚动条出现时的左右跳动。
+  - **聊天区顶栏、侧栏与可拉伸输入区精修（[ChatView.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/ChatView.jsx)）**：聊天顶栏与右侧 `w-56` 在线节点侧栏采用等高共线 `h-11` 顶栏，侧栏右上角提供 `PanelRightClose` / `PanelRightOpen` 收起展开按钮并移除“我”标签；`昵称：` 轻量输入框移至侧栏底部；消息输入区全宽拉通并与侧栏下边框对齐，输入框默认 `44px` 与发送按钮等高，支持右下角 `resize-y` 拖拽手柄向下自然延伸页面。
+  - **系统设置管理密码保护（[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)、[SettingsModal.jsx](file:///e:/nodejs/serialSync/src/web/src/features/settings/SettingsModal.jsx)、[default.json.example](file:///e:/nodejs/serialSync/config/default.json.example)）**：新增 `security.adminPasswordHash` 配置项（向后兼容旧版生产环境配置，未设置时默认密码 `admin`），使用 SHA-256 与 `crypto.timingSafeEqual` 校验且 `getStatus()` 仅下发 `{ isDefault }` 脱敏标记；提供 `/api/settings/verify-password` 与 `/api/settings/change-password` 接口；前端接入解锁验证窗（解锁状态持久化至 `sessionStorage` 直至关闭浏览器）及独立「管理密码」Tab。
+  - **根目录 Debian 串口授权脚本优化（[setup-serial.sh](file:///e:/nodejs/serialSync/setup-serial.sh)、[README.md](file:///e:/nodejs/serialSync/README.md)）**：将 `scripts/grant-serial-permission.sh` 移至根目录并更名为 `setup-serial.sh`（Git 权限 `100755` 免手动 `chmod +x`），补充无 `sudo` 环境下自动回退 `su -c` 提示输入 root 密码逻辑，并同步更新 `README.md`。
 
 ### [阶段性优化：聊天空昵称支持、在线列表 IP 展示与 @ 交互细化 (v3.0.14)]
 - **改造概述**：
@@ -105,6 +112,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-16 | 3.0.15 | feat | 重构居中双 Tab 布局与聊天侧栏/可拉伸输入区，新增系统设置管理密码校验与修改 Tab，迁移并优化根目录串口授权脚本 setup-serial.sh |
 | 2026-12-08 | 3.0.14 | feat | 支持空昵称、在线列表显示 IP、去除气泡 @ 高亮及底部提示、禁止 @ 自己并支持同消息 @ 去重 |
 | 2026-12-08 | 3.0.13 | chore | 在 .gitignore 中忽略运行时聊天记录目录 data/ |
 | 2026-12-08 | 3.0.13 | feat | 新增服务端聊天记录持久化分页（保留100条/默认拉取10条）、单条跨网撤回软删除、全网在线节点人员列表与 @ 提及及历史文件气泡衔接 |
