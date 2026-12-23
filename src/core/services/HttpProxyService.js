@@ -895,7 +895,7 @@ class HttpProxyService extends EventEmitter {
                         type: PT.CHUNK,
                         dst: caller,
                         payload: chunkPacket,
-                        priority: 1
+                        priority: 2
                     });
                 }
             }
@@ -925,7 +925,7 @@ class HttpProxyService extends EventEmitter {
                         total: totalChunks,
                         data: chunkData
                     });
-                    this.scheduler.enqueue(PT.CHUNK, 0, Buffer.from(chunkPacket), 1);
+                    this.scheduler.enqueue(PT.CHUNK, 0, Buffer.from(chunkPacket), 2);
                 }
             }
         }

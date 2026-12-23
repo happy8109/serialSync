@@ -180,10 +180,10 @@ class RouteEngine extends EventEmitter {
 
         if (isBroadcast || isNetBroadcast) {
             // 广播报文：向除进站链路以外的所有活跃链路泛洪扩散 (水平分割 Split-Horizon)
-            this._floodExcept(packet, fromLinkId);
+            this._floodExcept(packet, fromLinkId, packet.priority);
         } else if (!isForLocal) {
             // 目标非本机的单播报文：定向路由转发
-            this._forwardUnicast(packet, fromLinkId);
+            this._forwardUnicast(packet, fromLinkId, packet.priority);
         }
     }
 
@@ -199,19 +199,19 @@ class RouteEngine extends EventEmitter {
      * @returns {RoutePacket}
      */
     send(options) {
+        const priority = typeof options.priority === 'number' ? options.priority : 1;
         const packet = new RoutePacket({
             src: this.localAddress,
             dst: options.dst || '*',
             type: options.type,
             seq: options.seq || 0,
+            priority,
             ttl: options.ttl || this.defaultTtl,
             payload: options.payload
         });
 
         // 标记自身发出的包已见，防止未来回绕
         this._markSeen(packet.packetId);
-
-        const priority = typeof options.priority === 'number' ? options.priority : 1;
 
         if (packet.isBroadcast()) {
             // 广播包：向所有活跃链路发送

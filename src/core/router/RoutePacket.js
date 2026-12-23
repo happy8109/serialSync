@@ -27,6 +27,9 @@ class RoutePacket {
         this.ttl = typeof options.ttl === 'number' ? options.ttl : 8;
         this.type = typeof options.type === 'number' ? options.type : 0x00;
         this.seq = typeof options.seq === 'number' ? options.seq : 0;
+        this.priority = (typeof options.priority === 'number' && options.priority >= 0 && options.priority <= 3)
+            ? options.priority
+            : 1;
 
         // 全局唯一包 ID (源地址 + 时间戳 + 随机串)
         this.packetId = options.packetId || RoutePacket.generateId(this.src);
@@ -140,7 +143,8 @@ class RoutePacket {
             throw new Error('RoutePacket: Address or ID string exceeds 255 bytes limit');
         }
 
-        const flags = (this.isBroadcast() ? 0x01 : 0x00);
+        // flags: bit0=broadcast, bit1=priority present, bit2..3=priority (0-3)
+        const flags = (this.isBroadcast() ? 0x01 : 0x00) | 0x02 | ((this.priority & 0x03) << 2);
         const headerLen = 1 + 1 + 1 + 1 + 4 + (1 + srcBuf.length) + (1 + dstBuf.length) + (1 + idBuf.length);
         const totalLen = headerLen + this.payload.length;
 
@@ -208,12 +212,15 @@ class RoutePacket {
 
             const payload = buffer.slice(offset);
 
+            const priority = (flags & 0x02) ? ((flags >> 2) & 0x03) : 1;
+
             return new RoutePacket({
                 src,
                 dst,
                 ttl,
                 type,
                 seq,
+                priority,
                 packetId,
                 payload
             });
@@ -243,6 +250,7 @@ class RoutePacket {
             ttl: this.ttl,
             type: this.type,
             seq: this.seq,
+            priority: this.priority,
             payloadBase64: this.payload.toString('base64'),
             payloadLength: this.payload.length
         };
@@ -280,6 +288,7 @@ class RoutePacket {
             ttl: typeof json.ttl === 'number' ? json.ttl : 8,
             type: typeof json.type === 'number' ? json.type : 0x00,
             seq: typeof json.seq === 'number' ? json.seq : 0,
+            priority: typeof json.priority === 'number' ? json.priority : 1,
             payload: payloadBuf
         });
     }

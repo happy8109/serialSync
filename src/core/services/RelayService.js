@@ -1016,7 +1016,7 @@ class RelayService extends EventEmitter {
             type: PT.FILE_CHUNK_REQ,
             dst: entry.holder,
             payload: body,
-            priority: 2
+            priority: 3
         });
     }
 
@@ -1029,7 +1029,7 @@ class RelayService extends EventEmitter {
             const localFile = this._findLocalFile(fileId);
             if (!localFile) {
                 const errBody = Buffer.from(JSON.stringify({ reqId, fileId, offset, error: '源文件不存在' }), 'utf8');
-                this.routeEngine.send({ type: PT.FILE_CHUNK_RESP, dst: targetDst, payload: errBody, priority: 2 });
+                this.routeEngine.send({ type: PT.FILE_CHUNK_RESP, dst: targetDst, payload: errBody, priority: 3 });
                 return;
             }
 
@@ -1056,7 +1056,7 @@ class RelayService extends EventEmitter {
                 type: PT.FILE_CHUNK_RESP,
                 dst: targetDst,
                 payload: respBody,
-                priority: 2
+                priority: 3
             });
         } catch (err) {
             relayLogger.error(`[中继] 读取分块失败: ${err.message}`);

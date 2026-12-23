@@ -248,10 +248,10 @@ class TunnelService extends EventEmitter {
                     type: PT.TUNNEL_DATA,
                     dst: targetDst,
                     payload: packed,
-                    priority: 1
+                    priority: 2
                 });
             } else if (this.scheduler) {
-                this.scheduler.enqueue(PT.TUNNEL_DATA, 0, packed, 1);
+                this.scheduler.enqueue(PT.TUNNEL_DATA, 0, packed, 2);
             }
         }
     }

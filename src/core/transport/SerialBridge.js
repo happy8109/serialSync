@@ -69,6 +69,13 @@ class SerialBridge extends EventEmitter {
             // 转发可靠层的帧事件到上层
             this.reliableLink.on('frame', (frame) => this.emit('frame', frame));
             this.reliableLink.on('transmit_failed', (info) => this.emit('transmit_failed', info));
+            // 窗口有空位时解除拥塞并通知 PacketScheduler 按优先级继续出队
+            this.reliableLink.on('window_available', () => {
+                if (this.isCongested) {
+                    this.isCongested = false;
+                    this.emit('resume');
+                }
+            });
         }
     }
 
@@ -292,10 +299,15 @@ class SerialBridge extends EventEmitter {
             return true; // 返回 true 避免触发背压
         }
 
-        // 如果启用了 ARQ，委托给 ReliableLink
+        // 如果启用了 ARQ，委托给 ReliableLink 并回传窗口背压，使 PacketScheduler 真正按优先级调度
         if (this.enableARQ && this.reliableLink) {
             this.reliableLink.send(type, seq, body);
-            return true; // ARQ 模式下始终返回 true，背压由底层处理
+            const notCongested = this.reliableLink.canSend();
+            if (!notCongested) {
+                this.isCongested = true;
+                this.emit('pause');
+            }
+            return notCongested;
         }
 
         // 直接发送模式 (ARQ 禁用)

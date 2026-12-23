@@ -68,6 +68,18 @@ class ReliableLink extends EventEmitter {
     }
 
     /**
+     * 判断 ARQ 发送窗口是否仍有可用槽位
+     * （计入 txQueue 中尚未写入窗口的新帧/重传帧）
+     */
+    canSend() {
+        let newQueued = 0;
+        for (const item of this.txQueue) {
+            if (!this.sendWindow.has(item.fSeq)) newQueued++;
+        }
+        return (this.sendWindow.size + newQueued) < this.config.WINDOW_SIZE;
+    }
+
+    /**
      * 发送数据帧（上层调用）
      * @param {number} type 帧类型
      * @param {number} seq 应用层序号
@@ -75,7 +87,7 @@ class ReliableLink extends EventEmitter {
      */
     send(type, seq, body) {
         // 检查窗口是否已满
-        if (this.sendWindow.size >= this.config.WINDOW_SIZE) {
+        if (!this.canSend()) {
             // 等待队列溢出保护: 丢弃最旧条目，防止 OOM
             if (this.pendingQueue.length >= this.config.MAX_PENDING) {
                 this.pendingQueue.shift(); // 丢弃最旧的
@@ -210,10 +222,13 @@ class ReliableLink extends EventEmitter {
             }
         }
 
-        // 如果释放了窗口空间，尝试发送等待队列中的帧
+        // 如果释放了窗口空间，尝试发送等待队列中的帧并通知上层调度器恢复
         if (released > 0) {
             linkLogger.debug(`ACK 确认释放 ${released} 帧: [${releasedSeqs.join(',')}], pending=${this.pendingQueue.length}`);
             this._flushPending();
+            if (this.canSend()) {
+                this.emit('window_available');
+            }
         }
     }
 
@@ -310,6 +325,10 @@ class ReliableLink extends EventEmitter {
             linkLogger.error(`帧 fSeq=${fSeq} 达到最大重试次数，传输失败`);
             this.sendWindow.delete(fSeq);
             this.emit('transmit_failed', { fSeq, type: entry.type, seq: entry.seq });
+            this._flushPending();
+            if (this.canSend()) {
+                this.emit('window_available');
+            }
             return;
         }
 
@@ -362,6 +381,7 @@ class ReliableLink extends EventEmitter {
         this.recvAck = 0;
 
         linkLogger.info('ReliableLink 状态已重置');
+        this.emit('window_available');
     }
 
     /**

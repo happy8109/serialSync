@@ -31,6 +31,8 @@ class PacketScheduler extends EventEmitter {
 
         this.isPaused = false; // 是否被流控暂停
         this.isSending = false; // 是否正在发送（防止重入）
+        this.highStreak = 0; // P1 连续出队计数（防饥饿）
+        this.MAX_HIGH_STREAK = 6; // P1 连续发送上限，达标后保底放行 1 帧低优先级
 
         // 监听 Bridge 的流控事件
         this.bridge.on('pause', () => {
@@ -96,14 +98,34 @@ class PacketScheduler extends EventEmitter {
     }
 
     /**
-     * 获取下一个最高优先级的任务
+     * 获取下一个最高优先级的任务（P0 绝对优先，P1 连续发送达上限时防饥饿放行低优帧）
      */
     _getNextTask() {
-        for (let p = 0; p <= 3; p++) {
-            if (this.queues[p].length > 0) {
-                return this.queues[p].shift();
-            }
+        // P0 系统心跳永远绝对优先
+        if (this.queues[0].length > 0) {
+            return this.queues[0].shift();
         }
+
+        const hasLow = this.queues[2].length > 0 || this.queues[3].length > 0;
+        if (this.queues[1].length > 0) {
+            if (hasLow && this.highStreak >= this.MAX_HIGH_STREAK) {
+                this.highStreak = 0;
+                return this.queues[2].length > 0 ? this.queues[2].shift() : this.queues[3].shift();
+            }
+            this.highStreak++;
+            return this.queues[1].shift();
+        }
+
+        if (this.queues[2].length > 0) {
+            this.highStreak = 0;
+            return this.queues[2].shift();
+        }
+
+        if (this.queues[3].length > 0) {
+            this.highStreak = 0;
+            return this.queues[3].shift();
+        }
+
         return null;
     }
 

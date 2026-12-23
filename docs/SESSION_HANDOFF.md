@@ -6,13 +6,20 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
-- **当前版本基准**：`3.0.17`
+- **当前版本基准**：`3.0.18`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性优化：打通 ARQ 流量优先级背压调度、防饥饿与多跳优先级透传 (v3.0.18)]
+- **改造概述**：
+  - **ARQ 窗口背压回传（[ReliableLink.js](file:///e:/nodejs/serialSync/src/core/transport/ReliableLink.js)、[SerialBridge.js](file:///e:/nodejs/serialSync/src/core/transport/SerialBridge.js)）**：`ReliableLink` 新增 `canSend()`（计入 `sendWindow` 与 `txQueue` 中未入窗帧），并在 ACK 释放、最大重试释放及 `reset()` 时触发 `'window_available'`；`SerialBridge` 据此向 `PacketScheduler` 回传 `'pause'` / `'resume'`，真正激活 ARQ 模式下的四级优先级排队。
+  - **防饥饿调度（[PacketScheduler.js](file:///e:/nodejs/serialSync/src/core/transport/PacketScheduler.js)）**：`P0` 心跳保持绝对优先；`P1` 连续出队达 `MAX_HIGH_STREAK`（6 帧）且低优队列非空时保底放行 1 帧 `P2`/`P3` 并重置计数。
+  - **多跳优先级透传（[RoutePacket.js](file:///e:/nodejs/serialSync/src/core/router/RoutePacket.js)、[RouteEngine.js](file:///e:/nodejs/serialSync/src/core/router/RouteEngine.js)）**：利用 `RoutePacket` 现有 1 字节 `flags` 预留位编码优先级（`bit1` 标记存在、`bit2..3` 存 0–3，报文长度零变化、兼容旧节点）并同步 JSON 序列化；`RouteEngine.handleIncomingPacket()` 转发时透传 `packet.priority`。
+  - **业务优先级重划（[TunnelService.js](file:///e:/nodejs/serialSync/src/core/services/TunnelService.js)、[HttpProxyService.js](file:///e:/nodejs/serialSync/src/core/services/HttpProxyService.js)、[RelayService.js](file:///e:/nodejs/serialSync/src/core/services/RelayService.js)）**：`TUNNEL_DATA` 与 HTTP 大响应分片 `PT.CHUNK (0x34)` 降至 `P2`，聊天文件分块 `FILE_CHUNK_REQ/RESP` 降至 `P3`；聊天、控制信令、服务发现与小 API 保持 `P1`，心跳保持 `P0`。
 
 ### [阶段性重构：TCP 隧道发布/订阅统一模型与虚拟端口池收敛 (v3.0.17)]
 - **改造概述**：
@@ -124,6 +131,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-23 | 3.0.18 | feat | 打通 ARQ 窗口背压激活四级流量优先级调度，新增防饥饿与 RoutePacket 多跳优先级透传并重划业务优先级分层 |
 | 2026-12-23 | 3.0.17 | feat | 重构 TCP 隧道为发布/订阅统一模型（mode: tcp），收敛 HTTP/TCP 虚拟端口池并移除设置页旧版 TCP 隧道 Tab 与白名单 |
 | 2026-12-16 | 3.0.16 | fix | 修复设置页 WS 心跳覆写未保存表单导致 Peers 无法删除的问题，清理过期文档/脚本/前端死代码并忽略 package-lock.json |
 | 2026-12-16 | 3.0.15 | feat | 重构居中双 Tab 布局与聊天侧栏/可拉伸输入区，新增系统设置管理密码校验与修改 Tab，迁移并优化根目录串口授权脚本 setup-serial.sh |
