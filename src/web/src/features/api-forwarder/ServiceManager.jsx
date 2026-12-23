@@ -106,7 +106,11 @@ export default function ServiceManager() {
             const res = await fetch('/api/services/virtual-ports/start', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ port: portNum, serviceId: bindModal.serviceId })
+                body: JSON.stringify({
+                    port: portNum,
+                    serviceId: bindModal.serviceId,
+                    type: bindModal.type || 'http'
+                })
             });
             const data = await res.json();
             if (data.success) {
@@ -376,6 +380,8 @@ export default function ServiceManager() {
                                         <div className="flex gap-1">
                                             {service.mode === 'transparent' ? (
                                                 <div className="text-[10px] bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded text-blue-500 font-medium">透明反代</div>
+                                            ) : service.mode === 'tcp' ? (
+                                                <div className="text-[10px] bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded text-emerald-600 dark:text-emerald-400 font-medium">TCP 隧道</div>
                                             ) : (
                                                 <div className="text-[10px] bg-muted border border-border/50 px-1.5 py-0.5 rounded text-muted-foreground font-medium">{service.method}</div>
                                             )}
@@ -468,6 +474,8 @@ export default function ServiceManager() {
                                                                     {service.name || service.id}
                                                                     {service.mode === 'transparent' ? (
                                                                         <span className="ml-1 text-[10px] bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded-full text-blue-500 tracking-tighter">透明反代</span>
+                                                                    ) : service.mode === 'tcp' ? (
+                                                                        <span className="ml-1 text-[10px] bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-full text-emerald-600 dark:text-emerald-400 tracking-tighter">TCP 隧道</span>
                                                                     ) : (
                                                                         <span className="ml-1 text-[10px] bg-muted border border-border/50 px-1.5 py-0.5 rounded text-muted-foreground font-medium">{service.method || 'GET'}</span>
                                                                     )}
@@ -477,7 +485,7 @@ export default function ServiceManager() {
                                                             <div className="flex gap-1.5">
                                                                 {service.mode === 'transparent' && (
                                                                     <button
-                                                                        onClick={() => setBindModal({ serviceId: serviceCallId, port: getNextAvailablePort(18080), error: '' })}
+                                                                        onClick={() => setBindModal({ serviceId: serviceCallId, type: 'http', port: getNextAvailablePort(18080), error: '' })}
                                                                         className="px-2 py-1 bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 rounded-md transition-colors text-xs flex items-center gap-1"
                                                                         title="绑定本地独立虚拟端口 (类似 Nginx proxy_pass)"
                                                                     >
@@ -485,38 +493,64 @@ export default function ServiceManager() {
                                                                         绑定端口
                                                                     </button>
                                                                 )}
-                                                                <button
-                                                                    onClick={() => handleCallService(serviceCallId)}
-                                                                    disabled={callingServiceId === serviceCallId}
-                                                                    className="p-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-md transition-colors disabled:opacity-50"
-                                                                    title="快速测试调用"
-                                                                >
-                                                                    {callingServiceId === serviceCallId ?
-                                                                        <Activity size={16} className="animate-spin" /> :
-                                                                        <Play size={16} fill="currentColor" />
-                                                                    }
-                                                                </button>
+                                                                {service.mode === 'tcp' && (
+                                                                    <button
+                                                                        onClick={() => setBindModal({ serviceId: serviceCallId, type: 'tcp', port: getNextAvailablePort(2222), error: '' })}
+                                                                        className="px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-md transition-colors text-xs flex items-center gap-1"
+                                                                        title="绑定本地 TCP 转发端口 (用于 SSH/RDP 等)"
+                                                                    >
+                                                                        <Link2 size={13} />
+                                                                        绑定端口
+                                                                    </button>
+                                                                )}
+                                                                {service.mode !== 'tcp' && (
+                                                                    <button
+                                                                        onClick={() => handleCallService(serviceCallId)}
+                                                                        disabled={callingServiceId === serviceCallId}
+                                                                        className="p-1.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-md transition-colors disabled:opacity-50"
+                                                                        title="快速测试调用"
+                                                                    >
+                                                                        {callingServiceId === serviceCallId ?
+                                                                            <Activity size={16} className="animate-spin" /> :
+                                                                            <Play size={16} fill="currentColor" />
+                                                                        }
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                         </div>
 
-                                                        {/* 透明反代模式：展示已绑定的虚拟端口 */}
-                                                        {service.mode === 'transparent' && virtualPorts.filter(vp => vp.serviceId === serviceCallId || vp.serviceId === service.id).map(vp => {
+                                                        {/* 透明反代与 TCP 隧道模式：展示已绑定的虚拟端口 */}
+                                                        {(service.mode === 'transparent' || service.mode === 'tcp') && virtualPorts.filter(vp => vp.serviceId === serviceCallId || vp.serviceId === service.id).map(vp => {
                                                             const vpHost = (window.location.hostname === 'localhost' || window.location.hostname === '::1')
                                                                 ? '127.0.0.1'
                                                                 : window.location.hostname;
-                                                            const vpUrl = `${window.location.protocol}//${vpHost}:${vp.port}`;
+                                                            const isTcp = service.mode === 'tcp' || vp.type === 'tcp';
+                                                            const vpAddr = isTcp ? `${vpHost}:${vp.port}` : `${window.location.protocol}//${vpHost}:${vp.port}`;
                                                             return (
-                                                                <div key={vp.port} className="bg-blue-500/5 rounded p-2 flex items-center justify-between gap-2 border border-blue-500/20">
-                                                                    <div className="text-[11px] font-mono text-blue-500 truncate select-all flex items-center gap-1.5">
+                                                                <div
+                                                                    key={vp.port}
+                                                                    className={cn(
+                                                                        "rounded p-2 flex items-center justify-between gap-2 border",
+                                                                        isTcp
+                                                                            ? "bg-emerald-500/5 border-emerald-500/20"
+                                                                            : "bg-blue-500/5 border-blue-500/20"
+                                                                    )}
+                                                                >
+                                                                    <div
+                                                                        className={cn(
+                                                                            "text-[11px] font-mono truncate select-all flex items-center gap-1.5",
+                                                                            isTcp ? "text-emerald-600 dark:text-emerald-400" : "text-blue-500"
+                                                                        )}
+                                                                    >
                                                                         <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", vp.active ? "bg-green-500" : "bg-red-500")} />
-                                                                        <span>虚拟端口: {vpUrl}</span>
+                                                                        <span>{isTcp ? 'TCP 监听' : '虚拟端口'}: {vpAddr}</span>
                                                                         {vp.error && <span className="text-red-500 text-[10px]">({vp.error})</span>}
                                                                     </div>
                                                                     <div className="flex items-center gap-1.5 shrink-0">
                                                                         <button
-                                                                            onClick={() => copyToClipboard(vpUrl, `vp-${vp.port}`)}
+                                                                            onClick={() => copyToClipboard(vpAddr, `vp-${vp.port}`)}
                                                                             className="text-muted-foreground hover:text-foreground"
-                                                                            title="复制虚拟端口地址"
+                                                                            title={isTcp ? "复制 TCP 监听地址" : "复制虚拟端口地址"}
                                                                         >
                                                                             {copiedId === `vp-${vp.port}` ? <Check size={13} className="text-green-500" /> : <Copy size={13} />}
                                                                         </button>
@@ -533,7 +567,7 @@ export default function ServiceManager() {
                                                         })}
 
                                                         {/* 精确路由模式：展示快捷代理 URL */}
-                                                        {service.mode !== 'transparent' && (
+                                                        {service.mode !== 'transparent' && service.mode !== 'tcp' && (
                                                             <div className="bg-muted/30 rounded p-2 flex items-center justify-between gap-2 border border-border/30">
                                                                 <div className="text-[10px] font-mono text-muted-foreground truncate select-all">
                                                                     <span className="text-orange-500/70 font-semibold mr-1">代理地址:</span>
@@ -592,15 +626,6 @@ export default function ServiceManager() {
                                     placeholder="例如: 系统状态监控"
                                 />
                             </div>
-                            <div className="space-y-1">
-                                <label className="text-xs font-medium text-muted-foreground">本地 API 地址 (Endpoint)</label>
-                                <input
-                                    className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
-                                    value={newService.endpoint}
-                                    onChange={e => setNewService({ ...newService, endpoint: e.target.value })}
-                                    placeholder="http://localhost:3000/api..."
-                                />
-                            </div>
                             <div className="flex gap-3">
                                 <div className="space-y-1 flex-1 min-w-0">
                                     <label className="text-xs font-medium text-muted-foreground">代理模式</label>
@@ -610,6 +635,7 @@ export default function ServiceManager() {
                                         onChange={e => setNewService({ ...newService, mode: e.target.value })}
                                     >
                                         <option value="transparent">透明反代 (Transparent Proxy)</option>
+                                        <option value="tcp">TCP 隧道 (TCP Tunnel)</option>
                                         <option value="exact">精确路由 (Exact)</option>
                                     </select>
                                 </div>
@@ -629,6 +655,17 @@ export default function ServiceManager() {
                                         </select>
                                     </div>
                                 )}
+                            </div>
+                            <div className="space-y-1">
+                                <label className="text-xs font-medium text-muted-foreground">
+                                    {newService.mode === 'tcp' ? '目标 TCP 地址 (host:port)' : '本地 API 地址 (Endpoint)'}
+                                </label>
+                                <input
+                                    className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+                                    value={newService.endpoint}
+                                    onChange={e => setNewService({ ...newService, endpoint: e.target.value })}
+                                    placeholder={newService.mode === 'tcp' ? '例如: 127.0.0.1:22 或 62.146.4.53:22' : 'http://localhost:3000/api...'}
+                                />
                             </div>
                             <div className="space-y-1">
                                 <label className="text-xs font-medium text-muted-foreground">功能描述</label>
@@ -697,8 +734,8 @@ export default function ServiceManager() {
                         <div className="bg-card border border-border shadow-lg rounded-xl w-full max-w-sm animate-in fade-in zoom-in-95 duration-200">
                             <div className="p-4 border-b border-border flex justify-between items-center">
                                 <h3 className="font-semibold flex items-center gap-2 text-sm">
-                                    <Link2 size={16} className="text-blue-500" />
-                                    绑定本地虚拟端口
+                                    <Link2 size={16} className={bindModal.type === 'tcp' ? "text-emerald-500" : "text-blue-500"} />
+                                    {bindModal.type === 'tcp' ? '绑定本地 TCP 转发端口' : '绑定本地虚拟端口'}
                                 </h3>
                                 <button onClick={() => setBindModal(null)} className="text-muted-foreground hover:text-foreground">✕</button>
                             </div>
@@ -715,7 +752,7 @@ export default function ServiceManager() {
                                         className="w-full bg-background border border-input rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary"
                                         value={bindModal.port}
                                         onChange={e => setBindModal({ ...bindModal, port: e.target.value, error: '' })}
-                                        placeholder="例如: 18080"
+                                        placeholder={bindModal.type === 'tcp' ? '例如: 2222' : '例如: 18080'}
                                     />
                                 </div>
                                 {errorMsg && (

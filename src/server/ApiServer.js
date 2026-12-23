@@ -629,8 +629,8 @@ class ApiServer {
 
         router.post('/services/virtual-ports/start', (req, res) => {
             try {
-                const { port, serviceId, host, timeout } = req.body;
-                this.controller.startVirtualPort({ port, serviceId, host, timeout });
+                const { port, serviceId, host, timeout, type } = req.body;
+                this.controller.startVirtualPort({ port, serviceId, host, timeout, type });
                 res.json({ success: true, data: this.controller.getVirtualPorts() });
             } catch (err) {
                 res.status(400).json({ success: false, error: err.message });
@@ -647,30 +647,10 @@ class ApiServer {
             }
         });
 
-        // 16. TCP 端口转发隧道管理 API
+        // 16. TCP 端口转发隧道状态查询 API
         router.get('/tunnel/status', (req, res) => {
             try {
                 res.json(this.controller.getTunnelStatus());
-            } catch (err) {
-                res.status(500).json({ error: err.message });
-            }
-        });
-
-        router.post('/tunnel/start', (req, res) => {
-            const config = req.body;
-            try {
-                const ok = this.controller.startTunnel(config);
-                res.json({ success: ok });
-            } catch (err) {
-                res.status(500).json({ error: err.message });
-            }
-        });
-
-        router.post('/tunnel/stop', (req, res) => {
-            const { id } = req.body;
-            try {
-                this.controller.stopTunnel(id);
-                res.json({ success: true });
             } catch (err) {
                 res.status(500).json({ error: err.message });
             }

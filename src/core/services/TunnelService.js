@@ -1,15 +1,15 @@
 /**
  * TunnelService.js
- * 负责跨网 TCP 端口转发与隧道多路复用 (Phase 5)
+ * 负责跨网 TCP 端口转发与隧道多路复用（发布/订阅服务模型）
  * 协议类型:
  *   PT.TUNNEL_CTRL (0x60) - 隧道生命周期控制 (OPEN_REQ, OPEN_ACK, OPEN_REJ, CLOSE_REQ)
  *   PT.TUNNEL_DATA (0x61) - 二进制 TCP 流量透明透传
- * 
+ *
  * 架构特点:
  *   1. 零二进制依赖：纯 Node.js 原生 net 模块驱动，免编译、免集成终端。
- *   2. 双向多路复用：一个物理链路支持多会话并发，Session 隔离。
- *   3. 协议无关：不仅支持 SSH (Xshell/PuTTY)，还可穿透 RDP、MySQL、Web 等任何 TCP 服务。
- *   4. 白名单防护：受控端可配置 targetWhitelist，防止未授权内网穿透。
+ *   2. 发布即授权：受控端仅接受已发布的本地 TCP 服务 ID（OPEN_REQ 只携带 serviceId），
+ *      由受控端本地解析真实 host:port，无需额外白名单与总开关。
+ *   3. 双向多路复用：单个链路支持多会话并发，Session 隔离。
  */
 
 const net = require('net');
@@ -37,6 +37,7 @@ class TunnelService extends EventEmitter {
         super();
         this.scheduler = null;
         this.routeEngine = null;
+        this.serviceResolver = null;
 
         // 本节点身份
         this.identity = {
@@ -45,22 +46,14 @@ class TunnelService extends EventEmitter {
             nodeId: ''
         };
 
-        // 安全与行为配置
-        this.config = {
-            enabled: true,
-            allowRemoteTunnel: true,
-            targetWhitelist: ['127.0.0.1:22', '127.0.0.1:23', '127.0.0.1:3389'], // 默认受控白名单
-            clientTunnels: [] // 本地发起的监听隧道
-        };
-
-        // 控制端 TCP 服务器 Map<tunnelId, { server, config, listening }>
+        // 订阅端本地 TCP 监听端口 Map<portNum, { port, serviceId, targetNode, actualServiceId, host, server, serverV6, listening }>
         this.servers = new Map();
 
-        // 控制端发起的会话 Map<sessionId, Session>
-        // Session: { sessionId, tunnelId, clientSocket, targetNode, targetHost, targetPort, status, pendingData, bytesIn, bytesOut }
+        // 订阅端发起的会话 Map<sessionId, Session>
+        // Session: { sessionId, port, clientSocket, targetNode, serviceId, status, pendingData, bytesIn, bytesOut }
         this.clientSessions = new Map();
 
-        // 受控端承接的会话 Map<sessionId, Session>
+        // 发布端承接的会话 Map<sessionId, Session>
         // Session: { sessionId, targetSocket, clientNode, bytesIn, bytesOut }
         this.targetSessions = new Map();
 
@@ -75,6 +68,13 @@ class TunnelService extends EventEmitter {
         this.routeEngine = routeEngine;
     }
 
+    /**
+     * 注入本地 TCP 服务解析器：(serviceId) => ({ host, port } | null)
+     */
+    setServiceResolver(resolver) {
+        this.serviceResolver = typeof resolver === 'function' ? resolver : null;
+    }
+
     setIdentity(identity) {
         if (!identity) return;
         if (identity.nodeName) this.identity.nodeName = identity.nodeName;
@@ -82,137 +82,123 @@ class TunnelService extends EventEmitter {
         if (identity.nodeId) this.identity.nodeId = identity.nodeId;
     }
 
-    setConfig(cfg = {}) {
-        if (!cfg) return;
-        if (cfg.enabled !== undefined) this.config.enabled = !!cfg.enabled;
-        if (cfg.allowRemoteTunnel !== undefined) this.config.allowRemoteTunnel = !!cfg.allowRemoteTunnel;
-        if (Array.isArray(cfg.targetWhitelist)) this.config.targetWhitelist = cfg.targetWhitelist;
-
-        if (Array.isArray(cfg.clientTunnels)) {
-            this.config.clientTunnels = cfg.clientTunnels;
-            // 重新同步并启动本地监听服务
-            this.syncTunnels(this.config.clientTunnels);
-        }
-    }
-
     getInterestedTypes() {
         return [PT.TUNNEL_CTRL, PT.TUNNEL_DATA];
     }
 
     // =========================================================================
-    // 控制端本地 TCP Server 管理 (Port Forwarder)
+    // 订阅端本地 TCP 虚拟端口管理
     // =========================================================================
 
     /**
-     * 批量同步配置中的本地监听隧道
-     * @param {Array<Object>} tunnelsConfig
+     * 启动一个绑定到远程 TCP 服务的本地监听端口
      */
-    syncTunnels(tunnelsConfig = []) {
-        const activeIds = new Set(tunnelsConfig.map(t => t.id || `tunnel_${t.localPort}`));
-
-        // 停止不在配置中的旧服务器
-        for (const [id, entry] of this.servers.entries()) {
-            if (!activeIds.has(id)) {
-                this.stopTunnel(id);
-            }
+    startTcpPort({ port, serviceId, targetNode, actualServiceId, host = '0.0.0.0', onStatus, onConnection }) {
+        const portNum = parseInt(port, 10);
+        if (!portNum || portNum < 1 || portNum > 65535) {
+            throw new Error(`Invalid port number: ${port}`);
+        }
+        if (!targetNode || !actualServiceId) {
+            throw new Error('targetNode and actualServiceId are required');
+        }
+        if (this.servers.has(portNum)) {
+            throw new Error(`TCP 端口 ${portNum} 已在监听中`);
         }
 
-        // 启动新增或更新的隧道服务器
-        for (const t of tunnelsConfig) {
-            const id = t.id || `tunnel_${t.localPort}`;
-            if (!this.servers.has(id)) {
-                this.startTunnel({ ...t, id });
-            }
-        }
-    }
+        const entry = {
+            port: portNum,
+            serviceId,
+            targetNode,
+            actualServiceId,
+            host: host || '0.0.0.0',
+            server: null,
+            serverV6: null,
+            listening: false
+        };
 
-    /**
-     * 启动一个本地端口转发隧道监听服务
-     * @param {Object} tunnelConfig
-     * @param {string} tunnelConfig.id - 隧道唯一ID
-     * @param {number} tunnelConfig.localPort - 本机监听端口 (如 2222)
-     * @param {string} [tunnelConfig.localHost='127.0.0.1'] - 本机监听网卡 (127.0.0.1 更安全)
-     * @param {string} tunnelConfig.targetNode - 目标节点或网络 (如 "C网/C1" 或 "C1")
-     * @param {string} tunnelConfig.targetHost - 目标真实服务主机 (如 "127.0.0.1")
-     * @param {number} tunnelConfig.targetPort - 目标真实服务端口 (如 22)
-     */
-    startTunnel(tunnelConfig) {
-        const { id, localPort, localHost = '127.0.0.1', targetNode, targetHost, targetPort } = tunnelConfig;
+        const connectionHandler = (clientSocket) => {
+            if (typeof onConnection === 'function') onConnection();
+            this._handleClientConnection(portNum, { targetNode, serviceId: actualServiceId }, clientSocket);
+        };
 
-        if (!localPort || !targetNode || !targetPort) {
-            tunnelLogger.error(`[隧道] 启动失败，参数不完整: ${JSON.stringify(tunnelConfig)}`);
-            return false;
-        }
-
-        if (this.servers.has(id)) {
-            tunnelLogger.warn(`[隧道] ${id} 已存在，忽略重复创建`);
-            return true;
-        }
-
-        const server = net.createServer((clientSocket) => {
-            this._handleClientConnection(id, tunnelConfig, clientSocket);
-        });
+        const server = net.createServer(connectionHandler);
 
         server.on('error', (err) => {
-            tunnelLogger.error(`[隧道] Server 异常 (${id} on ${localHost}:${localPort}): ${err.message}`);
-            this.emit('tunnel_error', { id, error: err.message });
+            entry.listening = false;
+            tunnelLogger.error(`[隧道] 监听异常 (${entry.host}:${portNum}): ${err.message}`);
+            if (typeof onStatus === 'function') onStatus(false, err.message);
+            this.emit('tunnel_error', { port: portNum, serviceId, error: err.message });
         });
 
-        server.listen(localPort, localHost, () => {
-            tunnelLogger.info(`[隧道] 启动成功: 本地 [${localHost}:${localPort}] ⇄ 跨网 [${targetNode} -> ${targetHost}:${targetPort}]`);
-            this.servers.set(id, {
-                id,
-                server,
-                config: tunnelConfig,
-                listening: true
-            });
-            this.emit('tunnel_started', tunnelConfig);
+        server.listen(portNum, entry.host, () => {
+            entry.listening = true;
+            tunnelLogger.info(`[隧道] TCP 虚拟端口启动: [${entry.host}:${portNum}] ⇄ 远程服务 [${targetNode}/${actualServiceId}]`);
+            if (typeof onStatus === 'function') onStatus(true, null);
+            this.emit('tunnel_started', { port: portNum, serviceId, targetNode, actualServiceId, host: entry.host });
         });
 
+        entry.server = server;
+
+        // 兼容 Node 18+ 下 localhost 优先解析为 ::1 的场景，伴随监听 IPv6 回环
+        if (entry.host === '0.0.0.0' || entry.host === '127.0.0.1') {
+            try {
+                const serverV6 = net.createServer(connectionHandler);
+                serverV6.on('error', () => {
+                    entry.serverV6 = null;
+                });
+                serverV6.listen(portNum, '::1', () => {
+                    tunnelLogger.debug(`[隧道] 伴随 IPv6 回环监听 [::1]:${portNum} -> ${targetNode}/${actualServiceId}`);
+                });
+                entry.serverV6 = serverV6;
+            } catch (e) { /* ignore when IPv6 is unavailable */ }
+        }
+
+        this.servers.set(portNum, entry);
         return true;
     }
 
     /**
-     * 停止指定的本地隧道监听服务
-     * @param {string} id
+     * 停止指定本地 TCP 虚拟端口监听并回收对应会话
      */
-    stopTunnel(id) {
-        const entry = this.servers.get(id);
+    stopTcpPort(port) {
+        const portNum = parseInt(port, 10);
+        const entry = this.servers.get(portNum);
         if (!entry) return;
 
-        tunnelLogger.info(`[隧道] 停止本地隧道监听: ${id}`);
-        try {
-            entry.server.close();
-        } catch (e) { }
-        this.servers.delete(id);
+        tunnelLogger.info(`[隧道] 停止 TCP 虚拟端口监听: ${portNum}`);
+        if (entry.server) {
+            try { entry.server.close(); } catch (e) { /* ignore */ }
+        }
+        if (entry.serverV6) {
+            try { entry.serverV6.close(); } catch (e) { /* ignore */ }
+        }
+        this.servers.delete(portNum);
 
-        // 销毁属于该隧道的活跃客户端连接
         for (const [sessionId, session] of this.clientSessions.entries()) {
-            if (session.tunnelId === id) {
-                this._closeClientSession(sessionId, 'Tunnel stopped');
+            if (session.port === portNum) {
+                this._closeClientSession(sessionId, 'TCP port stopped');
             }
         }
 
-        this.emit('tunnel_stopped', { id });
+        this.emit('tunnel_stopped', { port: portNum });
     }
 
     /**
-     * 处理外部软件连入本地端口 (如 Xshell 连入 127.0.0.1:2222)
+     * 处理外部软件连入本地端口 (如 SSH 客户端连入 :2222)
      */
-    _handleClientConnection(tunnelId, tunnelConfig, clientSocket) {
+    _handleClientConnection(portNum, targetInfo, clientSocket) {
         const sessionId = `${this.identity.nodeName}_tun_${++this._sessionCounter}_${Date.now()}`;
-        const { targetNode, targetHost, targetPort } = tunnelConfig;
+        const { targetNode, serviceId } = targetInfo;
 
-        tunnelLogger.info(`[隧道] 外部客户端连接就绪: session=${sessionId} -> 目标=${targetNode}(${targetHost}:${targetPort})`);
+        tunnelLogger.info(`[隧道] 外部客户端连接就绪: session=${sessionId} (:${portNum}) -> 服务=[${targetNode}/${serviceId}]`);
 
         const session = {
             sessionId,
-            tunnelId,
+            port: portNum,
             clientSocket,
             targetNode,
-            targetHost,
-            targetPort,
-            status: 'opening', // opening -> connected -> closed
+            serviceId,
+            status: 'opening', // opening -> connected
             pendingData: [],
             createdAt: Date.now(),
             bytesIn: 0,
@@ -221,12 +207,11 @@ class TunnelService extends EventEmitter {
 
         this.clientSessions.set(sessionId, session);
 
-        // 1. 发起跨网建立请求 OPEN_REQ
+        // 1. 发起跨网建立请求 OPEN_REQ（仅携带 serviceId，不暴露真实内网地址）
         this._sendTunnelCtrl(targetNode, {
             command: CTRL_CMD.OPEN_REQ,
             sessionId,
-            targetHost,
-            targetPort
+            serviceId
         });
 
         // 2. 监听外部 socket 读写
@@ -235,7 +220,6 @@ class TunnelService extends EventEmitter {
             if (session.status === 'connected') {
                 this._sliceAndSendData(session.targetNode, sessionId, chunk);
             } else {
-                // 连接尚未握手确认前，先暂存数据
                 session.pendingData.push(chunk);
             }
         });
@@ -297,8 +281,6 @@ class TunnelService extends EventEmitter {
      * 处理收到的协议帧 (由 ServiceManager 或 RouteEngine 触发)
      */
     handleFrame(frame) {
-        if (!this.config.enabled) return;
-
         const srcNode = frame.route ? frame.route.src : '*';
 
         if (frame.type === PT.TUNNEL_CTRL) {
@@ -314,11 +296,11 @@ class TunnelService extends EventEmitter {
     _handleTunnelCtrl(bodyBuf, srcNode) {
         try {
             const ctrl = JSON.parse(bodyBuf.toString('utf8'));
-            const { command, sessionId, targetHost, targetPort, error } = ctrl;
+            const { command, sessionId, serviceId, error } = ctrl;
 
             switch (command) {
                 case CTRL_CMD.OPEN_REQ:
-                    this._onReceiveOpenReq(sessionId, targetHost, targetPort, srcNode);
+                    this._onReceiveOpenReq(sessionId, serviceId, srcNode);
                     break;
 
                 case CTRL_CMD.OPEN_ACK:
@@ -342,25 +324,26 @@ class TunnelService extends EventEmitter {
     }
 
     /**
-     * 受控端收到 OPEN_REQ: 连接本地目标服务
+     * 发布端收到 OPEN_REQ: 根据本地已发布的 TCP 服务解析真实 host:port 并建连
      */
-    _onReceiveOpenReq(sessionId, targetHost, targetPort, clientNode) {
-        tunnelLogger.info(`[隧道] 收到穿透连接请求: session=${sessionId} 来源=${clientNode} -> ${targetHost}:${targetPort}`);
+    _onReceiveOpenReq(sessionId, serviceId, clientNode) {
+        tunnelLogger.info(`[隧道] 收到穿透连接请求: session=${sessionId} 来源=${clientNode} -> 服务=${serviceId}`);
 
-        // 1. 安全白名单审查
-        if (!this._isTargetAllowed(targetHost, targetPort)) {
-            tunnelLogger.warn(`[隧道] 拒绝未授权目标访问: ${targetHost}:${targetPort}`);
+        const target = (this.serviceResolver && serviceId) ? this.serviceResolver(serviceId) : null;
+        if (!target || !target.host || !target.port) {
+            tunnelLogger.warn(`[隧道] 拒绝访问未发布或不可用的 TCP 服务: ${serviceId}`);
             this._sendTunnelCtrl(clientNode, {
                 command: CTRL_CMD.OPEN_REJ,
                 sessionId,
-                error: `Target ${targetHost}:${targetPort} not permitted by whitelist`
+                error: `TCP service "${serviceId}" is not published or unavailable`
             });
             return;
         }
 
-        // 2. 连接本地真实 TCP 服务
+        const { host: targetHost, port: targetPort } = target;
+
         const targetSocket = net.createConnection({ host: targetHost, port: targetPort }, () => {
-            tunnelLogger.info(`[隧道] 成功连接本地目标服务: session=${sessionId} (${targetHost}:${targetPort})`);
+            tunnelLogger.info(`[隧道] 成功连接本地目标服务: session=${sessionId} (${serviceId} -> ${targetHost}:${targetPort})`);
 
             const session = {
                 sessionId,
@@ -372,7 +355,6 @@ class TunnelService extends EventEmitter {
             };
             this.targetSessions.set(sessionId, session);
 
-            // 回复控制端 OPEN_ACK
             this._sendTunnelCtrl(clientNode, {
                 command: CTRL_CMD.OPEN_ACK,
                 sessionId
@@ -394,7 +376,6 @@ class TunnelService extends EventEmitter {
 
         targetSocket.on('error', (err) => {
             tunnelLogger.warn(`[隧道] 目标服务 Socket 异常: session=${sessionId}, err=${err.message}`);
-            // 如果是在握手建立前报错，回复 OPEN_REJ
             if (!this.targetSessions.has(sessionId)) {
                 this._sendTunnelCtrl(clientNode, {
                     command: CTRL_CMD.OPEN_REJ,
@@ -408,7 +389,7 @@ class TunnelService extends EventEmitter {
     }
 
     /**
-     * 控制端收到 OPEN_ACK: 隧道握手成功
+     * 订阅端收到 OPEN_ACK: 隧道握手成功
      */
     _onReceiveOpenAck(sessionId) {
         const session = this.clientSessions.get(sessionId);
@@ -417,7 +398,6 @@ class TunnelService extends EventEmitter {
         tunnelLogger.info(`[隧道] 跨网隧道完全建立: session=${sessionId}`);
         session.status = 'connected';
 
-        // 刷新建立前暂存的握手报文 (如 SSH-2.0-xxx banner)
         if (session.pendingData.length > 0) {
             for (const chunk of session.pendingData) {
                 this._sliceAndSendData(session.targetNode, sessionId, chunk);
@@ -427,7 +407,7 @@ class TunnelService extends EventEmitter {
     }
 
     /**
-     * 控制端收到 OPEN_REJ: 远端拒绝
+     * 订阅端收到 OPEN_REJ: 远端拒绝
      */
     _onReceiveOpenRej(sessionId, error) {
         tunnelLogger.warn(`[隧道] 目标拒绝连接: session=${sessionId}, reason=${error}`);
@@ -455,7 +435,7 @@ class TunnelService extends EventEmitter {
 
         const { sessionId, payload } = unpacked;
 
-        // 1. 如果本节点是控制端，写入外部客户端 socket
+        // 1. 如果本节点是订阅端，写入外部客户端 socket
         const clientSession = this.clientSessions.get(sessionId);
         if (clientSession && clientSession.clientSocket) {
             clientSession.bytesOut += payload.length;
@@ -463,7 +443,7 @@ class TunnelService extends EventEmitter {
             return;
         }
 
-        // 2. 如果本节点是受控端，写入目标真实服务 socket
+        // 2. 如果本节点是发布端，写入目标真实服务 socket
         const targetSession = this.targetSessions.get(sessionId);
         if (targetSession && targetSession.targetSocket) {
             targetSession.bytesIn += payload.length;
@@ -492,7 +472,7 @@ class TunnelService extends EventEmitter {
             });
         }
 
-        tunnelLogger.debug(`[隧道] 控制端会话销毁: session=${sessionId}, reason=${reason}`);
+        tunnelLogger.debug(`[隧道] 订阅端会话销毁: session=${sessionId}, reason=${reason}`);
     }
 
     _closeTargetSession(sessionId, notifyRemote = true) {
@@ -512,7 +492,7 @@ class TunnelService extends EventEmitter {
             });
         }
 
-        tunnelLogger.debug(`[隧道] 受控端会话销毁: session=${sessionId}`);
+        tunnelLogger.debug(`[隧道] 发布端会话销毁: session=${sessionId}`);
     }
 
     /**
@@ -533,28 +513,14 @@ class TunnelService extends EventEmitter {
      */
     stop() {
         this.closeAllSessions();
-        for (const id of Array.from(this.servers.keys())) {
-            this.stopTunnel(id);
+        for (const port of Array.from(this.servers.keys())) {
+            this.stopTcpPort(port);
         }
     }
 
     // =========================================================================
-    // 安全白名单校验与编解码辅助
+    // 编解码辅助与状态快照
     // =========================================================================
-
-    _isTargetAllowed(host, port) {
-        if (!this.config.allowRemoteTunnel) return false;
-        if (!this.config.targetWhitelist || this.config.targetWhitelist.length === 0) return false;
-
-        const target = `${host}:${port}`.toLowerCase();
-        for (const rule of this.config.targetWhitelist) {
-            const r = String(rule).toLowerCase().trim();
-            if (r === '*' || r === '*:*') return true;
-            if (r === target) return true;
-            if (r === String(port)) return true; // 仅指定端口
-        }
-        return false;
-    }
 
     /**
      * 封包: [2B idLen] + [idBytes] + [raw payload]
@@ -584,24 +550,20 @@ class TunnelService extends EventEmitter {
      * 获取状态快照供 WebUI / 监控展现
      */
     getStatus() {
-        const tunnels = [];
-        for (const [id, entry] of this.servers.entries()) {
-            tunnels.push({
-                id,
-                localPort: entry.config.localPort,
-                localHost: entry.config.localHost || '127.0.0.1',
-                targetNode: entry.config.targetNode,
-                targetHost: entry.config.targetHost,
-                targetPort: entry.config.targetPort,
+        const tcpPorts = [];
+        for (const entry of this.servers.values()) {
+            tcpPorts.push({
+                port: entry.port,
+                host: entry.host,
+                serviceId: entry.serviceId,
+                targetNode: entry.targetNode,
+                actualServiceId: entry.actualServiceId,
                 listening: entry.listening
             });
         }
 
         return {
-            enabled: this.config.enabled,
-            allowRemoteTunnel: this.config.allowRemoteTunnel,
-            whitelist: this.config.targetWhitelist,
-            tunnels,
+            tcpPorts,
             activeClientSessions: this.clientSessions.size,
             activeTargetSessions: this.targetSessions.size
         };

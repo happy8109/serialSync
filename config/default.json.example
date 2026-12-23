@@ -75,16 +75,6 @@
     "port": 5173
   },
   "syncTasks": [],
-  "tunnel": {
-    "enabled": true,
-    "allowRemoteTunnel": true,
-    "targetWhitelist": [
-      "127.0.0.1:22",
-      "127.0.0.1:23",
-      "127.0.0.1:3389"
-    ],
-    "clientTunnels": []
-  },
   "security": {
     "adminPasswordHash": ""
   }

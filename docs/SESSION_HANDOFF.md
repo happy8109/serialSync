@@ -5,14 +5,20 @@
 ---
 
 ## 📌 当前进行中任务基准 (Active Context)
-- **当前核心主线**：居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表、HTTP/1.1 通用透明反代
-- **当前版本基准**：`3.0.16`
+- **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
+- **当前版本基准**：`3.0.17`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性重构：TCP 隧道发布/订阅统一模型与虚拟端口池收敛 (v3.0.17)]
+- **改造概述**：
+  - **发布即授权与服务 ID 寻址（[TunnelService.js](file:///e:/nodejs/serialSync/src/core/services/TunnelService.js)）**：移除旧版 `enabled`、`allowRemoteTunnel`、`targetWhitelist`、`clientTunnels` 与总开关；`OPEN_REQ` 改为仅携带 `serviceId`，由发布端通过 `serviceResolver` 在本地解析真实 `host:port`（未发布返回 `OPEN_REJ`）；提供 `startTcpPort` / `stopTcpPort` 按需启停监听（默认 `0.0.0.0` 并伴随 `::1` 回环），底层 `0x60 / 0x61` 协议分片与多路复用不变。
+  - **统一服务注册、TCP 探活与虚拟端口池（[HttpProxyService.js](file:///e:/nodejs/serialSync/src/core/services/HttpProxyService.js)、[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)、[default.json.example](file:///e:/nodejs/serialSync/config/default.json.example)）**：`HttpProxyService` 新增 `mode: 'tcp'` 注册持久化（兼容 `tcp://host:port` 与 `host:port`）及原生 TCP 握手探活；`services.virtualPorts` 增加 `type: 'http' | 'tcp'` 共用同一端口池与冲突检查，绑定远程 TCP 服务时自动解析完整 `targetNode` 实现定向路由；`AppController` 调整启动接线顺序后再加载持久化虚拟端口；清理废弃的 `/api/tunnel/start`、`/api/tunnel/stop` 路由与配置模板中的 `tunnel` 块。
+  - **前端统一与精简（[ServiceManager.jsx](file:///e:/nodejs/serialSync/src/web/src/features/api-forwarder/ServiceManager.jsx)、[SettingsModal.jsx](file:///e:/nodejs/serialSync/src/web/src/features/settings/SettingsModal.jsx)）**：`ServiceManager.jsx` 支持三种模式（透明反代 / TCP 隧道 / 精确路由），添加/编辑弹窗对调「代理模式」与地址输入顺序，本地与远程卡片新增绿色 `TCP 隧道` 徽章并复用「绑定端口」弹窗展示 `TCP 监听`；彻底移除 `SettingsModal.jsx` 中的「TCP 隧道」Tab 与对应表单状态。
 
 ### [阶段性修复与清理：修复设置页 Peers 删除被心跳覆写及清理历史冗余资产 (v3.0.16)]
 - **改造概述**：
@@ -118,6 +124,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-23 | 3.0.17 | feat | 重构 TCP 隧道为发布/订阅统一模型（mode: tcp），收敛 HTTP/TCP 虚拟端口池并移除设置页旧版 TCP 隧道 Tab 与白名单 |
 | 2026-12-16 | 3.0.16 | fix | 修复设置页 WS 心跳覆写未保存表单导致 Peers 无法删除的问题，清理过期文档/脚本/前端死代码并忽略 package-lock.json |
 | 2026-12-16 | 3.0.15 | feat | 重构居中双 Tab 布局与聊天侧栏/可拉伸输入区，新增系统设置管理密码校验与修改 Tab，迁移并优化根目录串口授权脚本 setup-serial.sh |
 | 2026-12-08 | 3.0.14 | feat | 支持空昵称、在线列表显示 IP、去除气泡 @ 高亮及底部提示、禁止 @ 自己并支持同消息 @ 去重 |

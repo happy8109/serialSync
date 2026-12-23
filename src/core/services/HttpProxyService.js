@@ -7,6 +7,7 @@
 const EventEmitter = require('events');
 const http = require('http');
 const https = require('https');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -55,9 +56,10 @@ class HttpProxyService extends EventEmitter {
         // Pending Requests
         this.pendingRequests = new Map();
 
-        // Scheduler & RouteEngine
+        // Scheduler, RouteEngine & TunnelService
         this.scheduler = null;
         this.routeEngine = null;
+        this.tunnelService = null;
 
         // Node Identity
         this.identity = { nodeName: '', network: '', nodeId: '' };
@@ -151,7 +153,7 @@ class HttpProxyService extends EventEmitter {
     /**
      * Load services from config module
      */
-    loadServicesFromConfig(cfg) {
+    loadServicesFromConfig(cfg, loadVirtualPorts = true) {
         const services = cfg.has('services.localServices') ? cfg.get('services.localServices') : {};
 
         for (const [id, svcConfig] of Object.entries(services)) {
@@ -161,7 +163,51 @@ class HttpProxyService extends EventEmitter {
         }
         this.logger.info(`Loaded ${this.localServices.size} local services`);
 
-        this.loadVirtualPortsFromConfig(cfg);
+        if (loadVirtualPorts) {
+            this.loadVirtualPortsFromConfig(cfg);
+        }
+    }
+
+    setTunnelService(tunnelService) {
+        this.tunnelService = tunnelService;
+    }
+
+    /**
+     * 解析 TCP 服务地址（兼容 tcp://host:port、host:port、[ipv6]:port、:port）
+     */
+    _parseTcpEndpoint(endpoint) {
+        if (typeof endpoint !== 'string') return null;
+        const raw = endpoint.trim().replace(/^tcp:\/\//i, '');
+        if (!raw) return null;
+
+        let host = '127.0.0.1';
+        let portStr = '';
+
+        if (raw.startsWith('[')) {
+            const closeIdx = raw.indexOf(']');
+            if (closeIdx === -1) return null;
+            host = raw.slice(1, closeIdx);
+            if (raw[closeIdx + 1] !== ':') return null;
+            portStr = raw.slice(closeIdx + 2);
+        } else {
+            const colonIdx = raw.lastIndexOf(':');
+            if (colonIdx === -1) return null;
+            host = raw.slice(0, colonIdx).trim() || '127.0.0.1';
+            portStr = raw.slice(colonIdx + 1).trim();
+        }
+
+        const port = parseInt(portStr, 10);
+        if (!port || port < 1 || port > 65535 || String(port) !== portStr) return null;
+        return { host, port };
+    }
+
+    /**
+     * 供 TunnelService 调用：仅返回本机已发布且启用的 TCP 服务目标
+     */
+    getTcpServiceTarget(serviceId) {
+        const svc = this.localServices.get(serviceId);
+        if (!svc || svc.mode !== 'tcp' || svc.enabled === false) return null;
+        return this._parseTcpEndpoint(svc.endpoint);
     }
 
     /**
@@ -222,7 +268,7 @@ class HttpProxyService extends EventEmitter {
                     headers: svc.headers,
                     params: svc.params
                 };
-                if (svc.mode === 'transparent') {
+                if (svc.mode === 'transparent' || svc.mode === 'tcp') {
                     entry.mode = svc.mode;
                 }
                 currentConfig.services.localServices[id] = entry;
@@ -1136,6 +1182,30 @@ class HttpProxyService extends EventEmitter {
             return;
         }
 
+        // TCP 服务采用原生 TCP 握手探活，避免向 SSH 等端口发送 HTTP 请求
+        if (service.mode === 'tcp') {
+            const target = this._parseTcpEndpoint(service.endpoint);
+            if (!target) {
+                service.status = 'offline';
+                service.lastCheck = Date.now();
+                return;
+            }
+            const socket = net.createConnection({ host: target.host, port: target.port });
+            let settled = false;
+            const finish = (status) => {
+                if (settled) return;
+                settled = true;
+                service.status = status;
+                service.lastCheck = Date.now();
+                try { socket.destroy(); } catch (e) { /* ignore */ }
+            };
+            socket.setTimeout(2500);
+            socket.on('connect', () => finish('online'));
+            socket.on('timeout', () => finish('offline'));
+            socket.on('error', () => finish('offline'));
+            return;
+        }
+
         try {
             // Simple probe
             const url = require('url');
@@ -1275,7 +1345,7 @@ class HttpProxyService extends EventEmitter {
         }
     }
 
-    startVirtualPort({ port, serviceId, host = '0.0.0.0', timeout = 60000 }, persist = true) {
+    startVirtualPort({ port, serviceId, host = '0.0.0.0', timeout = 60000, type }, persist = true) {
         const portNum = parseInt(port, 10);
         if (!portNum || portNum < 1 || portNum > 65535) {
             throw new Error(`Invalid port number: ${port}`);
@@ -1289,9 +1359,25 @@ class HttpProxyService extends EventEmitter {
             throw new Error(`端口 ${portNum} 已被服务 [${existing.serviceId}] 占用，请更换其他端口`);
         }
 
+        // 推断端口类型（http | tcp）
+        let portType = (type === 'tcp' || type === 'http') ? type : null;
+        if (!portType) {
+            let remote = this.remoteServices.get(serviceId);
+            if (!remote) {
+                for (const svc of this.remoteServices.values()) {
+                    if (svc.globalId === serviceId) {
+                        remote = svc;
+                        break;
+                    }
+                }
+            }
+            portType = (remote && remote.mode === 'tcp') ? 'tcp' : 'http';
+        }
+
         const entry = {
             port: portNum,
             serviceId,
+            type: portType,
             host: host || '0.0.0.0',
             timeout,
             active: false,
@@ -1300,6 +1386,43 @@ class HttpProxyService extends EventEmitter {
             server: null,
             serverV6: null
         };
+
+        if (portType === 'tcp') {
+            if (!this.tunnelService) {
+                throw new Error('TunnelService 未初始化，无法启动 TCP 映射');
+            }
+            const { targetDst, actualServiceId } = this._resolveTarget(serviceId);
+            if (!targetDst) {
+                throw new Error(`无法解析远程 TCP 服务目标节点: ${serviceId}`);
+            }
+
+            this.virtualPorts.set(portNum, entry);
+            try {
+                this.tunnelService.startTcpPort({
+                    port: portNum,
+                    serviceId,
+                    targetNode: targetDst,
+                    actualServiceId,
+                    host: entry.host,
+                    onStatus: (active, error) => {
+                        entry.active = active;
+                        entry.error = error;
+                        this.emit('virtual_ports_updated', this.getVirtualPorts());
+                    },
+                    onConnection: () => {
+                        entry.requestCount++;
+                    }
+                });
+            } catch (err) {
+                this.virtualPorts.delete(portNum);
+                throw err;
+            }
+
+            if (persist) {
+                this._persistVirtualPorts();
+            }
+            return true;
+        }
 
         const requestHandler = (req, res) => {
             const chunks = [];
@@ -1380,15 +1503,21 @@ class HttpProxyService extends EventEmitter {
         const portNum = parseInt(port, 10);
         const entry = this.virtualPorts.get(portNum);
         if (entry) {
-            if (entry.server) {
-                try {
-                    entry.server.close();
-                } catch (e) { /* ignore */ }
-            }
-            if (entry.serverV6) {
-                try {
-                    entry.serverV6.close();
-                } catch (e) { /* ignore */ }
+            if (entry.type === 'tcp') {
+                if (this.tunnelService) {
+                    this.tunnelService.stopTcpPort(portNum);
+                }
+            } else {
+                if (entry.server) {
+                    try {
+                        entry.server.close();
+                    } catch (e) { /* ignore */ }
+                }
+                if (entry.serverV6) {
+                    try {
+                        entry.serverV6.close();
+                    } catch (e) { /* ignore */ }
+                }
             }
             this.virtualPorts.delete(portNum);
             this.logger.info(`[VirtualPort] Stopped listener on port ${portNum}`);
@@ -1403,6 +1532,7 @@ class HttpProxyService extends EventEmitter {
         return Array.from(this.virtualPorts.values()).map(v => ({
             port: v.port,
             serviceId: v.serviceId,
+            type: v.type || 'http',
             host: v.host,
             timeout: v.timeout,
             active: v.active,
@@ -1421,6 +1551,7 @@ class HttpProxyService extends EventEmitter {
             currentConfig.services.virtualPorts = this.getVirtualPorts().map(v => ({
                 port: v.port,
                 serviceId: v.serviceId,
+                type: v.type || 'http',
                 host: v.host,
                 timeout: v.timeout,
                 enabled: true

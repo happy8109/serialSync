@@ -150,15 +150,6 @@ const SettingsModal = ({ isOpen, onClose }) => {
                 peers: peers
             });
 
-            // 6. Tunnel Config
-            const tunnelVals = cfg.tunnel || {};
-            setTunnelConfig({
-                enabled: tunnelVals.enabled !== undefined ? tunnelVals.enabled : true,
-                allowRemoteTunnel: tunnelVals.allowRemoteTunnel !== undefined ? tunnelVals.allowRemoteTunnel : true,
-                targetWhitelist: Array.isArray(tunnelVals.targetWhitelist) ? tunnelVals.targetWhitelist : ['127.0.0.1:22', '127.0.0.1:23', '127.0.0.1:3389'],
-                clientTunnels: Array.isArray(tunnelVals.clientTunnels) ? tunnelVals.clientTunnels : []
-            });
-
             setOriginalPorts({
                 apiPort: serverVals.port || 3000,
                 webPort: webVals.port || 5173
@@ -175,7 +166,7 @@ const SettingsModal = ({ isOpen, onClose }) => {
         }
     };
 
-    const [activeTab, setActiveTab] = useState('connection'); // 'connection' | 'network' | 'tunnel' | 'transfer' | 'system' | 'security'
+    const [activeTab, setActiveTab] = useState('connection'); // 'connection' | 'network' | 'transfer' | 'system' | 'security'
 
     const [identityConfig, setIdentityConfig] = useState({
         network: '',
@@ -251,24 +242,6 @@ const SettingsModal = ({ isOpen, onClose }) => {
             if (data.success) setIpUsers(data.data || {});
         } catch (e) { /* ignore */ }
     };
-
-    const [tunnelConfig, setTunnelConfig] = useState({
-        enabled: true,
-        allowRemoteTunnel: true,
-        targetWhitelist: ['127.0.0.1:22', '127.0.0.1:23', '127.0.0.1:3389'],
-        clientTunnels: []
-    });
-    const [newWhitelistItem, setNewWhitelistItem] = useState('');
-    const [showAddTunnelForm, setShowAddTunnelForm] = useState(false);
-    const [newClientTunnel, setNewClientTunnel] = useState({
-        id: '',
-        localPort: '',
-        localHost: '127.0.0.1',
-        targetNode: '',
-        targetHost: '127.0.0.1',
-        targetPort: '',
-        description: ''
-    });
 
     const [systemConfig, setSystemConfig] = useState({
         heartbeatInterval: 10000,
@@ -362,12 +335,6 @@ const SettingsModal = ({ isOpen, onClose }) => {
                 },
                 relay: {
                     peers: relayConfig.peers.filter(Boolean)
-                },
-                tunnel: {
-                    enabled: tunnelConfig.enabled,
-                    allowRemoteTunnel: tunnelConfig.allowRemoteTunnel,
-                    targetWhitelist: tunnelConfig.targetWhitelist.filter(Boolean),
-                    clientTunnels: tunnelConfig.clientTunnels
                 }
             };
 
@@ -604,16 +571,6 @@ const SettingsModal = ({ isOpen, onClose }) => {
                     >
                         <Network size={14} />
                         网络与中继
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('tunnel')}
-                        className={`px-3 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors flex items-center gap-1.5 ${activeTab === 'tunnel'
-                            ? 'border-primary text-primary'
-                            : 'border-transparent text-muted-foreground hover:text-foreground'
-                            }`}
-                    >
-                        <Radio size={14} />
-                        TCP 隧道
                     </button>
                     <button
                         onClick={() => setActiveTab('transfer')}
@@ -983,273 +940,6 @@ const SettingsModal = ({ isOpen, onClose }) => {
                                         <Plus size={14} /> 添加对端
                                     </button>
                                 </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {activeTab === 'tunnel' && (
-                        <div className="space-y-6 animate-in fade-in duration-200">
-                            {/* Global / Target Settings */}
-                            <div className="space-y-4">
-                                <h3 className="text-sm font-semibold flex items-center gap-2 text-primary">
-                                    <Shield size={16} />
-                                    跨网 TCP 隧道安全与受控端设置
-                                </h3>
-                                <div className="space-y-3">
-                                    <label className="flex items-center justify-between p-3 rounded-md border border-input hover:bg-muted/50 transition-colors">
-                                        <div className="flex flex-col gap-1">
-                                            <span className="text-sm font-medium">启用 TCP 端口转发隧道服务</span>
-                                            <span className="text-xs text-muted-foreground">支持跨网穿透 SSH、RDP 远程桌面、MySQL 等任意底层 TCP 协议。</span>
-                                        </div>
-                                        <input
-                                            type="checkbox"
-                                            checked={tunnelConfig.enabled}
-                                            onChange={(e) => setTunnelConfig({ ...tunnelConfig, enabled: e.target.checked })}
-                                            className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
-                                        />
-                                    </label>
-
-                                    <label className="flex items-center justify-between p-3 rounded-md border border-input hover:bg-muted/50 transition-colors">
-                                        <div className="flex flex-col gap-1">
-                                            <span className="text-sm font-medium">允许远端网络访问本机/内网真实服务</span>
-                                            <span className="text-xs text-muted-foreground">作为受控端时开启。必须配合下方白名单进行细粒度安全防护。</span>
-                                        </div>
-                                        <input
-                                            type="checkbox"
-                                            checked={tunnelConfig.allowRemoteTunnel}
-                                            onChange={(e) => setTunnelConfig({ ...tunnelConfig, allowRemoteTunnel: e.target.checked })}
-                                            className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
-                                        />
-                                    </label>
-                                </div>
-
-                                {/* Target Whitelist */}
-                                <div className="space-y-2 pt-2">
-                                    <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                                        受控端目标服务安全白名单 (Target Whitelist)
-                                    </label>
-                                    <div className="flex flex-wrap gap-2">
-                                        {tunnelConfig.targetWhitelist.map((rule, idx) => (
-                                            <span key={idx} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-muted text-xs font-mono border border-border">
-                                                {rule}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setTunnelConfig({
-                                                            ...tunnelConfig,
-                                                            targetWhitelist: tunnelConfig.targetWhitelist.filter((_, i) => i !== idx)
-                                                        });
-                                                    }}
-                                                    className="text-muted-foreground hover:text-destructive"
-                                                >
-                                                    <X size={12} />
-                                                </button>
-                                            </span>
-                                        ))}
-                                    </div>
-                                    <div className="flex gap-2 pt-1">
-                                        <input
-                                            type="text"
-                                            value={newWhitelistItem}
-                                            onChange={(e) => setNewWhitelistItem(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter') {
-                                                    e.preventDefault();
-                                                    if (newWhitelistItem.trim()) {
-                                                        setTunnelConfig({
-                                                            ...tunnelConfig,
-                                                            targetWhitelist: [...tunnelConfig.targetWhitelist, newWhitelistItem.trim()]
-                                                        });
-                                                        setNewWhitelistItem('');
-                                                    }
-                                                }
-                                            }}
-                                            className="flex-1 px-3 py-1.5 rounded-md border border-input bg-background text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary"
-                                            placeholder="例如: 127.0.0.1:22 或 127.0.0.1:3389"
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (newWhitelistItem.trim()) {
-                                                    setTunnelConfig({
-                                                        ...tunnelConfig,
-                                                        targetWhitelist: [...tunnelConfig.targetWhitelist, newWhitelistItem.trim()]
-                                                    });
-                                                    setNewWhitelistItem('');
-                                                }
-                                            }}
-                                            disabled={!newWhitelistItem.trim()}
-                                            className="px-3 py-1.5 bg-muted hover:bg-muted/80 rounded-md text-xs font-medium border border-border disabled:opacity-50"
-                                        >
-                                            添加白名单规则
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Client Port Forwarding Rules */}
-                            <div className="space-y-4 pt-4 border-t border-border">
-                                <div className="flex items-center justify-between">
-                                    <div>
-                                        <h3 className="text-sm font-semibold flex items-center gap-2 text-primary">
-                                            <Radio size={16} />
-                                            控制端本地端口转发规则 (Port Forwarding)
-                                        </h3>
-                                        <p className="text-xs text-muted-foreground mt-0.5">
-                                            在本机开启本地 TCP 监听端口，将流量透明转发至跨网的目标节点服务。
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowAddTunnelForm(!showAddTunnelForm)}
-                                        className="px-2.5 py-1 text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 rounded border border-primary/20 flex items-center gap-1"
-                                    >
-                                        <Plus size={12} />
-                                        {showAddTunnelForm ? '收起表单' : '新建转发'}
-                                    </button>
-                                </div>
-
-                                {/* List */}
-                                {tunnelConfig.clientTunnels.length === 0 ? (
-                                    <div className="p-3 rounded-md bg-muted/20 border border-border text-center text-xs text-muted-foreground">
-                                        暂无本地转发规则（如需使用 Xshell/PuTTY 登录跨网机器，请新建转发规则）
-                                    </div>
-                                ) : (
-                                    <div className="space-y-2">
-                                        {tunnelConfig.clientTunnels.map((tun, idx) => (
-                                            <div key={idx} className="flex items-center justify-between p-2.5 rounded-md bg-muted/30 border border-border text-xs">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-mono font-bold text-primary">:{tun.localPort}</span>
-                                                    <span className="text-muted-foreground">➔</span>
-                                                    <span className="font-medium bg-muted px-1.5 py-0.5 rounded">{tun.targetNode}</span>
-                                                    <span className="font-mono text-muted-foreground">({tun.targetHost || '127.0.0.1'}:{tun.targetPort})</span>
-                                                    {tun.description && (
-                                                        <span className="text-muted-foreground/70 text-[11px] truncate max-w-[120px]">
-                                                            ({tun.description})
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setTunnelConfig({
-                                                            ...tunnelConfig,
-                                                            clientTunnels: tunnelConfig.clientTunnels.filter((_, i) => i !== idx)
-                                                        });
-                                                    }}
-                                                    className="p-1 text-muted-foreground hover:text-destructive rounded transition-colors"
-                                                    title="删除此规则"
-                                                >
-                                                    <Trash2 size={13} />
-                                                </button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-
-                                {/* Form */}
-                                {showAddTunnelForm && (
-                                    <div className="p-3 rounded-md border border-primary/30 bg-primary/5 space-y-3 animate-in fade-in duration-200">
-                                        <div className="grid grid-cols-3 gap-3">
-                                            <div className="space-y-1">
-                                                <label className="text-xs font-medium">本机监听端口</label>
-                                                <input
-                                                    type="number"
-                                                    value={newClientTunnel.localPort}
-                                                    onChange={(e) => setNewClientTunnel({ ...newClientTunnel, localPort: e.target.value })}
-                                                    className="w-full px-2 py-1 rounded border border-input bg-background text-xs font-mono"
-                                                    placeholder="如 2222"
-                                                />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <label className="text-xs font-medium">目标网络/节点</label>
-                                                <input
-                                                    type="text"
-                                                    value={newClientTunnel.targetNode}
-                                                    onChange={(e) => setNewClientTunnel({ ...newClientTunnel, targetNode: e.target.value })}
-                                                    className="w-full px-2 py-1 rounded border border-input bg-background text-xs"
-                                                    placeholder="如 C网/C1"
-                                                />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <label className="text-xs font-medium">目标真实端口</label>
-                                                <input
-                                                    type="number"
-                                                    value={newClientTunnel.targetPort}
-                                                    onChange={(e) => setNewClientTunnel({ ...newClientTunnel, targetPort: e.target.value })}
-                                                    className="w-full px-2 py-1 rounded border border-input bg-background text-xs font-mono"
-                                                    placeholder="如 22"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div className="space-y-1">
-                                                <label className="text-xs font-medium">目标主机 (默认 127.0.0.1)</label>
-                                                <input
-                                                    type="text"
-                                                    value={newClientTunnel.targetHost}
-                                                    onChange={(e) => setNewClientTunnel({ ...newClientTunnel, targetHost: e.target.value })}
-                                                    className="w-full px-2 py-1 rounded border border-input bg-background text-xs font-mono"
-                                                    placeholder="127.0.0.1"
-                                                />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <label className="text-xs font-medium">规则备注说明</label>
-                                                <input
-                                                    type="text"
-                                                    value={newClientTunnel.description}
-                                                    onChange={(e) => setNewClientTunnel({ ...newClientTunnel, description: e.target.value })}
-                                                    className="w-full px-2 py-1 rounded border border-input bg-background text-xs"
-                                                    placeholder="如 跨网SSH连接C1"
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="flex justify-end gap-2 pt-1">
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowAddTunnelForm(false)}
-                                                className="px-3 py-1 rounded text-xs text-muted-foreground hover:bg-muted"
-                                            >
-                                                取消
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    if (!newClientTunnel.localPort || !newClientTunnel.targetNode || !newClientTunnel.targetPort) {
-                                                        alert('请填写本地端口、目标节点及目标端口！');
-                                                        return;
-                                                    }
-                                                    const tunnelToAdd = {
-                                                        id: `tunnel_${newClientTunnel.localPort}`,
-                                                        localPort: parseInt(newClientTunnel.localPort),
-                                                        localHost: newClientTunnel.localHost || '127.0.0.1',
-                                                        targetNode: newClientTunnel.targetNode.trim(),
-                                                        targetHost: newClientTunnel.targetHost.trim() || '127.0.0.1',
-                                                        targetPort: parseInt(newClientTunnel.targetPort),
-                                                        description: newClientTunnel.description.trim()
-                                                    };
-                                                    setTunnelConfig({
-                                                        ...tunnelConfig,
-                                                        clientTunnels: [...tunnelConfig.clientTunnels, tunnelToAdd]
-                                                    });
-                                                    setNewClientTunnel({
-                                                        id: '',
-                                                        localPort: '',
-                                                        localHost: '127.0.0.1',
-                                                        targetNode: '',
-                                                        targetHost: '127.0.0.1',
-                                                        targetPort: '',
-                                                        description: ''
-                                                    });
-                                                    setShowAddTunnelForm(false);
-                                                }}
-                                                className="px-3 py-1 bg-primary text-primary-foreground rounded text-xs font-medium hover:bg-primary/90"
-                                            >
-                                                确认添加
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
                             </div>
                         </div>
                     )}

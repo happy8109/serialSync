@@ -95,7 +95,7 @@ class AppController extends EventEmitter {
         // Cache runtime config for status reporting
         this.runtimeConfig = JSON.parse(JSON.stringify(config));
 
-        this.httpProxyService.loadServicesFromConfig(config);
+        this.httpProxyService.loadServicesFromConfig(config, false);
 
         if (config.has('transfer')) {
             this.fileTransferService.setConfig(config.get('transfer'));
@@ -103,10 +103,6 @@ class AppController extends EventEmitter {
 
         if (config.has('syncTasks')) {
             this.fileSyncService.updateTasks(config.get('syncTasks'));
-        }
-
-        if (config.has('tunnel')) {
-            this.tunnelService.setConfig(config.get('tunnel'));
         }
 
         // 初始化底层真 ID (8位字母加数字，不含下划线)
@@ -157,9 +153,12 @@ class AppController extends EventEmitter {
         this.chatHistoryService.restoreFileIndex(this.relayService);
         this.tunnelService.setIdentity(defaultIdentity);
         this.tunnelService.setRouteEngine(this.routeEngine);
+        this.tunnelService.setServiceResolver((serviceId) => this.httpProxyService.getTcpServiceTarget(serviceId));
         this.routeEngine.setIdentity(defaultIdentity);
         this.httpProxyService.setIdentity(defaultIdentity);
         this.httpProxyService.setRouteEngine(this.routeEngine);
+        this.httpProxyService.setTunnelService(this.tunnelService);
+        this.httpProxyService.loadVirtualPortsFromConfig(config);
         this.httpProxyService.on('remote_services_updated', (services) => {
             this.emit('remote_services', services);
         });
@@ -529,9 +528,6 @@ class AppController extends EventEmitter {
                 this.relayService.setPeerUrl(config.relay.peerUrl);
             }
         }
-        if (config.tunnel) {
-            this.tunnelService.setConfig(config.tunnel);
-        }
 
         // 3. 运行时热更新: 系统选项
         if (config.system) {
@@ -590,9 +586,6 @@ class AppController extends EventEmitter {
             }
             if (config.relay) {
                 currentConfig.relay = { ...currentConfig.relay, ...config.relay };
-            }
-            if (config.tunnel) {
-                currentConfig.tunnel = { ...currentConfig.tunnel, ...config.tunnel };
             }
             if (config.system) {
                 // Map UI system config to actual file config structure
@@ -924,14 +917,6 @@ class AppController extends EventEmitter {
     }
 
     // ================= API Proxy & Tunnel Methods =================
-
-    startTunnel(tunnelConfig) {
-        return this.tunnelService.startTunnel(tunnelConfig);
-    }
-
-    stopTunnel(id) {
-        return this.tunnelService.stopTunnel(id);
-    }
 
     getTunnelStatus() {
         return this.tunnelService ? this.tunnelService.getStatus() : null;
