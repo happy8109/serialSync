@@ -8,6 +8,7 @@ const EventEmitter = require('events');
 const http = require('http');
 const https = require('https');
 const net = require('net');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -388,6 +389,25 @@ class HttpProxyService extends EventEmitter {
                 totalChunks: 0
             });
         });
+    }
+
+    _getLocalLanIp() {
+        if (this._cachedLocalLanIp !== undefined) {
+            return this._cachedLocalLanIp;
+        }
+        const virtualRe = /vmware|virtualbox|vethernet|docker|hyper-v|wsl|loopback|tailscale|zerotier|tap|tun/i;
+        const interfaces = os.networkInterfaces();
+        const candidates = [];
+        for (const [name, addrs] of Object.entries(interfaces || {})) {
+            for (const iface of addrs || []) {
+                if (!iface || iface.family !== 'IPv4' || iface.internal) continue;
+                if (!iface.address || iface.address.startsWith('169.254.')) continue;
+                candidates.push({ name, address: iface.address, isVirtual: virtualRe.test(name) });
+            }
+        }
+        const physical = candidates.find(c => !c.isVirtual);
+        this._cachedLocalLanIp = (physical || candidates[0] || {}).address || '';
+        return this._cachedLocalLanIp;
     }
 
     _filterHeaders(headers = {}) {
@@ -1430,11 +1450,23 @@ class HttpProxyService extends EventEmitter {
             req.on('end', async () => {
                 entry.requestCount++;
                 const bodyBuffer = Buffer.concat(chunks);
+                const forwardHeaders = { ...req.headers };
+                if (!forwardHeaders['x-forwarded-for'] && !forwardHeaders['X-Forwarded-For']) {
+                    const rawRemote = String((req.socket && req.socket.remoteAddress) || '')
+                        .replace(/^::ffff:/i, '')
+                        .trim();
+                    const resolvedIp = (!rawRemote || rawRemote === '127.0.0.1' || rawRemote === '::1')
+                        ? this._getLocalLanIp()
+                        : rawRemote;
+                    if (resolvedIp) {
+                        forwardHeaders['x-forwarded-for'] = resolvedIp;
+                    }
+                }
                 try {
                     const result = await this.pullTransparent(serviceId, {
                         method: req.method,
                         rawUrl: req.url,
-                        headers: req.headers,
+                        headers: forwardHeaders,
                         bodyBuffer
                     }, timeout);
 
