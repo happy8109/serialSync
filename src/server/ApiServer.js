@@ -13,6 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const AppController = require('../core/interface/AppController');
 const { logger } = require('../utils/logger');
+const { getLocalLanIp } = require('../utils/osUtils');
 
 class ApiServer {
     constructor(port) {
@@ -48,11 +49,18 @@ class ApiServer {
         }
     }
 
-    _getClientIp(req) {
-        if (!req) return '';
+    _resolveClientIpInfo(req) {
+        if (!req) return { ip: '', isLoopback: false };
         const fwd = req.headers && req.headers['x-forwarded-for'];
         const raw = (typeof fwd === 'string' && fwd.split(',')[0]) || req.socket?.remoteAddress || req.ip || '';
-        return this.controller.normalizeIp(raw);
+        const normalized = this.controller.normalizeIp(raw);
+        const isLoopback = normalized === '127.0.0.1' || normalized === '::1';
+        const ip = isLoopback ? (getLocalLanIp() || normalized) : normalized;
+        return { ip, isLoopback };
+    }
+
+    _getClientIp(req) {
+        return this._resolveClientIpInfo(req).ip;
     }
 
     _setupRoutes() {
@@ -677,11 +685,12 @@ class ApiServer {
     _setupWebSockets() {
         this.wss.on('connection', (ws, req) => {
             this.logger.info('New WebSocket client connected');
-            const clientIp = this._getClientIp(req);
+            const { ip: clientIp, isLoopback } = this._resolveClientIpInfo(req);
             const boundNickname = this.controller.getIpUsers()[clientIp] || '';
             ws._clientMeta = {
                 id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 ip: clientIp,
+                isLoopback,
                 nickname: boundNickname,
                 explicitNickname: false
             };
@@ -711,12 +720,13 @@ class ApiServer {
                     const msg = JSON.parse(raw.toString());
                     if (msg && msg.type === 'presence_update') {
                         const nextNick = typeof msg.nickname === 'string' ? msg.nickname.trim() : '';
+                        const currentClientIp = ws._clientMeta.ip;
                         ws._clientMeta.explicitNickname = true;
                         ws._clientMeta.nickname = nextNick;
-                        if (!nextNick && clientIp && this.controller.ipUsers.has(clientIp)) {
-                            this.controller.removeIpUser(clientIp);
-                        } else if (nextNick && clientIp) {
-                            this.controller.resolveUsername(clientIp, nextNick);
+                        if (!nextNick && currentClientIp && this.controller.ipUsers.has(currentClientIp)) {
+                            this.controller.removeIpUser(currentClientIp);
+                        } else if (nextNick && currentClientIp) {
+                            this.controller.resolveUsername(currentClientIp, nextNick);
                         }
                         this._syncLocalOnlineUsers();
                     }
@@ -781,6 +791,31 @@ class ApiServer {
 
         this.controller.on('presence', (snapshot) => {
             this._broadcast('presence', snapshot);
+        });
+
+        this.controller.on('local_ip_changed', (newIp) => {
+            let affected = false;
+            const resolvedIp = newIp || '127.0.0.1';
+            const ipUsers = this.controller.getIpUsers();
+            this.wss.clients.forEach((client) => {
+                if (client.readyState !== WebSocket.OPEN || !client._clientMeta?.isLoopback) return;
+                affected = true;
+                client._clientMeta.ip = resolvedIp;
+                const resolvedNick = client._clientMeta.explicitNickname
+                    ? (client._clientMeta.nickname || '')
+                    : (client._clientMeta.nickname || ipUsers[resolvedIp] || '');
+                client.send(JSON.stringify({
+                    type: 'client_identity',
+                    data: {
+                        ip: resolvedIp,
+                        nodeId: this.controller.routeEngine?.identity?.nodeId || '',
+                        nickname: resolvedNick
+                    }
+                }));
+            });
+            if (affected) {
+                this._syncLocalOnlineUsers();
+            }
         });
 
         this.controller.on('file_notify', (data) => {

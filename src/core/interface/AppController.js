@@ -18,7 +18,7 @@ const ChatHistoryService = require('../services/ChatHistoryService');
 const RouteEngine = require('../router/RouteEngine');
 const RoutePacket = require('../router/RoutePacket');
 const { logger } = require('../../utils/logger');
-const { getSafeHostname } = require('../../utils/osUtils');
+const { getSafeHostname, detectLocalLanIp, setConfiguredLocalIp, getLocalLanIp } = require('../../utils/osUtils');
 const { computeFileMd5 } = require('../../utils/fileUtils');
 const appLogger = logger.create('App');
 
@@ -135,6 +135,10 @@ class AppController extends EventEmitter {
                 }
             }
         }
+
+        // 初始化手动配置的本机局域网 IP（留空则自动探测）
+        const configuredLocalIp = config.has('identity.localIp') ? String(config.get('identity.localIp') || '').trim() : '';
+        setConfiguredLocalIp(configuredLocalIp);
 
         // 初始化身份和中继配置（若未配置网络名，则基于 nodeId 自动派生，避免人为错配）
         let network = config.has('identity.network') ? config.get('identity.network') : '';
@@ -514,7 +518,15 @@ class AppController extends EventEmitter {
         }
 
         // 热更新身份和中继配置
+        let localIpChanged = false;
+        let nextLocalIpValue;
         if (config.identity) {
+            if (config.identity.localIp !== undefined) {
+                nextLocalIpValue = String(config.identity.localIp || '').trim();
+                const prevEffectiveIp = getLocalLanIp();
+                setConfiguredLocalIp(nextLocalIpValue);
+                localIpChanged = getLocalLanIp() !== prevEffectiveIp;
+            }
             this.messageService.setIdentity(config.identity);
             this.relayService.setIdentity(config.identity);
             this.routeEngine.setIdentity(config.identity);
@@ -583,6 +595,9 @@ class AppController extends EventEmitter {
                 if (!currentConfig.identity.network) {
                     currentConfig.identity.network = preservedNetwork || (currentConfig.identity.nodeId ? `net-${currentConfig.identity.nodeId}` : '');
                 }
+                if (nextLocalIpValue !== undefined) {
+                    currentConfig.identity.localIp = nextLocalIpValue;
+                }
             }
             if (config.relay) {
                 currentConfig.relay = { ...currentConfig.relay, ...config.relay };
@@ -619,6 +634,9 @@ class AppController extends EventEmitter {
             // 写入文件
             fs.writeFileSync(configPath, JSON.stringify(currentConfig, null, 2));
             appLogger.info('System config saved to default.json');
+            if (localIpChanged) {
+                this.emit('local_ip_changed', getLocalLanIp());
+            }
             return true;
         } catch (err) {
             appLogger.error('Failed to save config:', err);
@@ -903,6 +921,7 @@ class AppController extends EventEmitter {
             // Full Configuration (Source of Truth for settings UI)
             // 直接下发文件内容
             config: fileConfig,
+            detectedLocalIp: detectLocalLanIp(),
 
             // Legacy / Component specific status (kept for runtime stats visibility)
             bridgeStats: this.bridge.stats,

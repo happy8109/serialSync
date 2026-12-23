@@ -140,8 +140,10 @@ const SettingsModal = ({ isOpen, onClose }) => {
             setIdentityConfig({
                 network: identityVals.network || '',
                 nodeName: identityVals.nodeName || '',
-                nodeId: identityVals.nodeId || ''
+                nodeId: identityVals.nodeId || '',
+                localIp: identityVals.localIp || ''
             });
+            setDetectedLocalIp(data.detectedLocalIp || '');
 
             // 5. Relay Config
             const relayVals = cfg.relay || {};
@@ -171,8 +173,10 @@ const SettingsModal = ({ isOpen, onClose }) => {
     const [identityConfig, setIdentityConfig] = useState({
         network: '',
         nodeName: '',
-        nodeId: ''
+        nodeId: '',
+        localIp: ''
     });
+    const [detectedLocalIp, setDetectedLocalIp] = useState('');
 
     const [relayConfig, setRelayConfig] = useState({
         peers: []
@@ -305,6 +309,18 @@ const SettingsModal = ({ isOpen, onClose }) => {
     };
 
     const handleSave = async () => {
+        const trimmedLocalIp = (identityConfig.localIp || '').trim();
+        if (trimmedLocalIp) {
+            const isValidIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(trimmedLocalIp)
+                && trimmedLocalIp.split('.').every((seg) => {
+                    const num = Number(seg);
+                    return num >= 0 && num <= 255;
+                });
+            if (!isValidIpv4) {
+                alert('本机局域网 IP 格式不正确，请输入有效的 IPv4 地址或留空自动探测');
+                return;
+            }
+        }
         try {
             const configToSave = {
                 serial: {
@@ -331,7 +347,8 @@ const SettingsModal = ({ isOpen, onClose }) => {
                 identity: {
                     network: identityConfig.network.trim(),
                     nodeName: identityConfig.nodeName.trim(),
-                    nodeId: identityConfig.nodeId
+                    nodeId: identityConfig.nodeId,
+                    localIp: trimmedLocalIp
                 },
                 relay: {
                     peers: relayConfig.peers.filter(Boolean)
@@ -813,6 +830,24 @@ const SettingsModal = ({ isOpen, onClose }) => {
                                             placeholder="例如: A1 或 Node-A"
                                         />
                                     </div>
+                                </div>
+                                <div className="space-y-2 pt-2">
+                                    <div className="flex items-center justify-between">
+                                        <label className="text-sm font-medium">本机局域网 IP (Local IP)</label>
+                                        <span className="text-[10px] text-muted-foreground font-mono">
+                                            {detectedLocalIp ? `当前自动探测: ${detectedLocalIp}` : '留空自动探测'}
+                                        </span>
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={identityConfig.localIp}
+                                        onChange={(e) => setIdentityConfig({ ...identityConfig, localIp: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary font-mono text-sm"
+                                        placeholder={detectedLocalIp ? `留空则自动使用 ${detectedLocalIp}` : '留空自动探测，例如: 192.168.1.100'}
+                                    />
+                                    <p className="text-[11px] text-muted-foreground">
+                                        用于跨网转发 X-Forwarded-For 与本机回环访问的在线节点 IP 展示；多网卡自动探测有误时可手动指定。
+                                    </p>
                                 </div>
                             </div>
 

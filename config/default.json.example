@@ -29,6 +29,7 @@
     "nodeId": "",
     "nodeName": "Node-A",
     "network": "",
+    "localIp": "",
     "ipUsers": {}
   },
   "relay": {

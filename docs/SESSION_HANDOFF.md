@@ -6,13 +6,19 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
-- **当前版本基准**：`3.0.18`
+- **当前版本基准**：`3.0.20`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性增强：统一本机局域网 IP 解析、在线节点回环 IP 转换与设置弹窗手动指定 (v3.0.20)]
+- **改造概述**：
+  - **公共局域网 IP 探测与手动覆盖（[osUtils.js](file:///e:/nodejs/serialSync/src/utils/osUtils.js)、[HttpProxyService.js](file:///e:/nodejs/serialSync/src/core/services/HttpProxyService.js)、[default.json.example](file:///e:/nodejs/serialSync/config/default.json.example)）**：将物理局域网 IPv4 探测逻辑抽离为 `detectLocalLanIp()`（进程级缓存，过滤虚拟网卡与 `169.254.*`），新增 `setConfiguredLocalIp(ip)` 与 `getLocalLanIp()`（优先使用 `identity.localIp`，留空回退自动探测）；`HttpProxyService` 复用公共方法并移除重复实现及多余 `os` 导入；配置模板 `identity` 补充 `"localIp": ""`。
+  - **在线节点回环 IP 转换与热更新（[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)）**：`AppController` 启动加载及保存热更新 `identity.localIp`，生效 IP 变化时广播 `local_ip_changed` 并在 `getStatus()` 暴露 `detectedLocalIp`；`ApiServer` 新增 `_resolveClientIpInfo(req)` 记录 WS 连接 `isLoopback` 标记，回环连接自动映射为当前生效局域网 IP，`presence_update` 动态读取 `ws._clientMeta.ip` 并监听 `local_ip_changed` 即时刷新 `client_identity` 与全网在线节点列表。
+  - **设置弹窗手动配置入口（[SettingsModal.jsx](file:///e:/nodejs/serialSync/src/web/src/features/settings/SettingsModal.jsx)）**：在「节点身份标识」区块新增「本机局域网 IP (Local IP)」输入框（显示当前自动探测值、支持留空自动探测与保存前 IPv4 格式校验）。
 
 ### [阶段性优化：打通 ARQ 流量优先级背压调度、防饥饿与多跳优先级透传 (v3.0.18)]
 - **改造概述**：
@@ -131,6 +137,8 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-23 | 3.0.20 | feat | 统一本机局域网 IP 解析并应用于在线节点回环 IP 转换，设置弹窗新增 identity.localIp 手动指定与热更新 |
+| 2026-12-23 | 3.0.19 | feat | 虚拟端口透明代理转发兜底补全 X-Forwarded-For 来源 IP |
 | 2026-12-23 | 3.0.18 | feat | 打通 ARQ 窗口背压激活四级流量优先级调度，新增防饥饿与 RoutePacket 多跳优先级透传并重划业务优先级分层 |
 | 2026-12-23 | 3.0.17 | feat | 重构 TCP 隧道为发布/订阅统一模型（mode: tcp），收敛 HTTP/TCP 虚拟端口池并移除设置页旧版 TCP 隧道 Tab 与白名单 |
 | 2026-12-16 | 3.0.16 | fix | 修复设置页 WS 心跳覆写未保存表单导致 Peers 无法删除的问题，清理过期文档/脚本/前端死代码并忽略 package-lock.json |

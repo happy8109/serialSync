@@ -8,12 +8,12 @@ const EventEmitter = require('events');
 const http = require('http');
 const https = require('https');
 const net = require('net');
-const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const config = require('config');
 const { logger } = require('../../utils/logger');
+const { getLocalLanIp } = require('../../utils/osUtils');
 
 // Packet Types
 const PT = {
@@ -389,25 +389,6 @@ class HttpProxyService extends EventEmitter {
                 totalChunks: 0
             });
         });
-    }
-
-    _getLocalLanIp() {
-        if (this._cachedLocalLanIp !== undefined) {
-            return this._cachedLocalLanIp;
-        }
-        const virtualRe = /vmware|virtualbox|vethernet|docker|hyper-v|wsl|loopback|tailscale|zerotier|tap|tun/i;
-        const interfaces = os.networkInterfaces();
-        const candidates = [];
-        for (const [name, addrs] of Object.entries(interfaces || {})) {
-            for (const iface of addrs || []) {
-                if (!iface || iface.family !== 'IPv4' || iface.internal) continue;
-                if (!iface.address || iface.address.startsWith('169.254.')) continue;
-                candidates.push({ name, address: iface.address, isVirtual: virtualRe.test(name) });
-            }
-        }
-        const physical = candidates.find(c => !c.isVirtual);
-        this._cachedLocalLanIp = (physical || candidates[0] || {}).address || '';
-        return this._cachedLocalLanIp;
     }
 
     _filterHeaders(headers = {}) {
@@ -1456,7 +1437,7 @@ class HttpProxyService extends EventEmitter {
                         .replace(/^::ffff:/i, '')
                         .trim();
                     const resolvedIp = (!rawRemote || rawRemote === '127.0.0.1' || rawRemote === '::1')
-                        ? this._getLocalLanIp()
+                        ? getLocalLanIp()
                         : rawRemote;
                     if (resolvedIp) {
                         forwardHeaders['x-forwarded-for'] = resolvedIp;
