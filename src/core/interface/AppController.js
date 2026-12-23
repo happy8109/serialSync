@@ -636,6 +636,11 @@ class AppController extends EventEmitter {
             appLogger.info('System config saved to default.json');
             if (localIpChanged) {
                 this.emit('local_ip_changed', getLocalLanIp());
+                try {
+                    this.httpProxyService.broadcastLocalServices();
+                } catch (err) {
+                    appLogger.debug(`广播本地服务 IP 变更失败: ${err.message}`);
+                }
             }
             return true;
         } catch (err) {

@@ -203,6 +203,32 @@ class HttpProxyService extends EventEmitter {
     }
 
     /**
+     * 解析服务目标主机/IP（回环地址与 0.0.0.0 自动归一为本机局域网 IP）
+     */
+    _resolveServiceTargetHost(service, nodeIp = getLocalLanIp()) {
+        if (!service || typeof service.endpoint !== 'string') return nodeIp || '127.0.0.1';
+        let host = '';
+        if (service.mode === 'tcp') {
+            host = (this._parseTcpEndpoint(service.endpoint) || {}).host || '';
+        } else {
+            const raw = service.endpoint.trim();
+            if (raw) {
+                try {
+                    const urlStr = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
+                    host = new URL(urlStr).hostname || '';
+                } catch {
+                    host = '';
+                }
+            }
+        }
+        host = String(host || '').trim().replace(/^\[|\]$/g, '').replace(/^::ffff:/i, '');
+        if (!host || host.toLowerCase() === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') {
+            return nodeIp || '127.0.0.1';
+        }
+        return host;
+    }
+
+    /**
      * 供 TunnelService 调用：仅返回本机已发布且启用的 TCP 服务目标
      */
     getTcpServiceTarget(serviceId) {
@@ -985,6 +1011,7 @@ class HttpProxyService extends EventEmitter {
         const network = (this.identity && this.identity.network) || '';
         const nodeName = (this.identity && this.identity.nodeName) || '';
         const nodeId = (this.identity && this.identity.nodeId) || '';
+        const nodeIp = getLocalLanIp();
 
         let services = Array.from(this.localServices.values()).map(s => {
             const globalId = (network && nodeName)
@@ -1004,7 +1031,9 @@ class HttpProxyService extends EventEmitter {
                 status: s.status,
                 network,
                 nodeName,
-                nodeId
+                nodeId,
+                nodeIp,
+                targetHost: this._resolveServiceTargetHost(s, nodeIp)
             };
         });
 
@@ -1012,7 +1041,7 @@ class HttpProxyService extends EventEmitter {
             services = services.filter(s => s.enabled);
         }
 
-        const resp = JSON.stringify({ id, services, network, nodeName, nodeId });
+        const resp = JSON.stringify({ id, services, network, nodeName, nodeId, nodeIp });
 
         if (this.routeEngine && targetCaller) {
             this.routeEngine.send({
@@ -1030,7 +1059,7 @@ class HttpProxyService extends EventEmitter {
         let resp;
         try { resp = JSON.parse(frame.body.toString()); } catch (e) { return; }
 
-        const { id, services, network, nodeName, nodeId } = resp;
+        const { id, services, network, nodeName, nodeId, nodeIp } = resp;
         const pending = this.pendingRequests.get(id);
 
         const net = network || (frame.route && frame.route.src && frame.route.src.includes('/') ? frame.route.src.split('/')[0] : '');
@@ -1074,6 +1103,8 @@ class HttpProxyService extends EventEmitter {
                     network: sNet,
                     nodeName: sNode,
                     nodeId: sNodeId,
+                    nodeIp: s.nodeIp || nodeIp || '',
+                    targetHost: s.targetHost || s.nodeIp || nodeIp || '',
                     targetNode
                 };
                 incomingEntries.push(entry);
@@ -1137,6 +1168,7 @@ class HttpProxyService extends EventEmitter {
     }
 
     getLocalServicesMeta() {
+        const nodeIp = getLocalLanIp();
         return Array.from(this.localServices.values()).map(s => ({
             id: s.id,
             name: s.name,
@@ -1145,7 +1177,9 @@ class HttpProxyService extends EventEmitter {
             mode: s.mode,          // 暴露 mode 给前端
             method: s.method,
             enabled: s.enabled,
-            status: s.status
+            status: s.status,
+            nodeIp,
+            targetHost: this._resolveServiceTargetHost(s, nodeIp)
         }));
     }
 
@@ -1281,6 +1315,7 @@ class HttpProxyService extends EventEmitter {
         const network = (this.identity && this.identity.network) || '';
         const nodeName = (this.identity && this.identity.nodeName) || '';
         const nodeId = (this.identity && this.identity.nodeId) || '';
+        const nodeIp = getLocalLanIp();
 
         const services = Array.from(this.localServices.values()).map(s => {
             const globalId = (network && nodeName)
@@ -1300,7 +1335,9 @@ class HttpProxyService extends EventEmitter {
                 status: s.status,
                 network,
                 nodeName,
-                nodeId
+                nodeId,
+                nodeIp,
+                targetHost: this._resolveServiceTargetHost(s, nodeIp)
             };
         });
 
@@ -1309,7 +1346,8 @@ class HttpProxyService extends EventEmitter {
             services,
             network,
             nodeName,
-            nodeId
+            nodeId,
+            nodeIp
         });
 
         try {

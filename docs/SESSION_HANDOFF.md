@@ -6,13 +6,18 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
-- **当前版本基准**：`3.0.20`
+- **当前版本基准**：`3.0.21`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性增强：API 服务列表按目标主机 IP 分组与节点 IP 展示 (v3.0.21)]
+- **改造概述**：
+  - **服务元数据补齐 `nodeIp` 与 `targetHost`（[HttpProxyService.js](file:///e:/nodejs/serialSync/src/core/services/HttpProxyService.js)、[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)）**：新增 `_resolveServiceTargetHost()` 解析 HTTP/TCP 服务目标主机（回环与 `0.0.0.0` 自动归一为 `nodeIp`）；在 `getLocalServicesMeta()`、`handleServiceQuery()` 与 `broadcastLocalServices()` 中附带 `nodeIp` 与 `targetHost` 并兼容接收旧节点报文；`AppController` 在 `localIpChanged` 时自动重播本地服务列表。
+  - **前端按 IP 分组与自动省略冗余嵌套（[ServiceManager.jsx](file:///e:/nodejs/serialSync/src/web/src/features/api-forwarder/ServiceManager.jsx)）**：抽取 `renderLocalServiceCard` 与 `renderRemoteServiceCard`；本地服务按 `targetHost` 分组（单 IP 直接平铺省略外框，多 IP 可折叠并标示「本机」）；远程服务一级节点组头展示 `nodeIp` 徽章，组内按 `targetHost` 二级分组（单 IP 且等于 `nodeIp` 时省略嵌套，多 IP 或代理其他内网主机时可折叠并标示「节点本机」）。
 
 ### [阶段性增强：统一本机局域网 IP 解析、在线节点回环 IP 转换与设置弹窗手动指定 (v3.0.20)]
 - **改造概述**：
@@ -137,6 +142,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-23 | 3.0.21 | feat | API 服务列表支持按目标主机 IP 分组（单 IP 自动省略冗余嵌套），远程节点组头展示局域网 IP 并在 IP 变更时自动重播服务列表 |
 | 2026-12-23 | 3.0.20 | feat | 统一本机局域网 IP 解析并应用于在线节点回环 IP 转换，设置弹窗新增 identity.localIp 手动指定与热更新 |
 | 2026-12-23 | 3.0.19 | feat | 虚拟端口透明代理转发兜底补全 X-Forwarded-For 来源 IP |
 | 2026-12-23 | 3.0.18 | feat | 打通 ARQ 窗口背压激活四级流量优先级调度，新增防饥饿与 RoutePacket 多跳优先级透传并重划业务优先级分层 |
