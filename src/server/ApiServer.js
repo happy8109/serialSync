@@ -845,7 +845,7 @@ class ApiServer {
         // 捕获错误，防止进程崩溃
         this.controller.on('error', (err) => {
             this.logger.error(`Controller Error: ${err.message}`);
-            this._broadcast('error', { message: err.message });
+            this._broadcast('error', { fileId: err.fileId, message: err.message });
         });
 
         this.controller.on('system_message', (msg) => {

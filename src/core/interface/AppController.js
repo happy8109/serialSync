@@ -391,6 +391,11 @@ class AppController extends EventEmitter {
             });
         });
 
+        this.relayService.on('relay_pull_cancelled', (data) => {
+            appLogger.info(`Relay pull cancelled: ${data.fileId}`);
+            this.emit('cancelled', data);
+        });
+
         this.relayService.on('relay_progress', (data) => {
             this.emit('progress', data);
         });
@@ -763,6 +768,9 @@ class AppController extends EventEmitter {
     }
 
     cancelFileTransfer(fileId) {
+        if (this.relayService && this.relayService.cancelPull(fileId)) {
+            return true;
+        }
         return this.fileTransferService.cancel(fileId);
     }
 

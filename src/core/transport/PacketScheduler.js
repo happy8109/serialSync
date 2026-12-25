@@ -130,6 +130,24 @@ class PacketScheduler extends EventEmitter {
     }
 
     /**
+     * 从各优先级队列中移除满足条件的待发任务（立即释放排队带宽）
+     * @param {(task: { type: number, seq: number, body: Buffer }) => boolean} predicate
+     * @returns {number} 被丢弃的任务数量
+     */
+    drop(predicate) {
+        if (typeof predicate !== 'function') return 0;
+        let dropped = 0;
+        for (let p = 0; p <= 3; p++) {
+            const q = this.queues[p];
+            if (!q || q.length === 0) continue;
+            const before = q.length;
+            this.queues[p] = q.filter((task) => !predicate(task));
+            dropped += before - this.queues[p].length;
+        }
+        return dropped;
+    }
+
+    /**
      * 获取队列状态（用于调试/UI）
      */
     getStatus() {

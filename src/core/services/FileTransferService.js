@@ -187,12 +187,26 @@ class FileTransferService extends EventEmitter {
     }
 
     cancel(fileId) {
+        let found = false;
         if (this.sendSessions.has(fileId)) {
+            found = true;
             const s = this.sendSessions.get(fileId);
             if (s.fd) try { fs.closeSync(s.fd); } catch (e) { }
             this.sendSessions.delete(fileId);
+            if (this.scheduler && typeof this.scheduler.drop === 'function') {
+                const idBuf = Buffer.from(fileId.replace(/-/g, ''), 'hex');
+                if (idBuf.length === 16) {
+                    this.scheduler.drop((task) =>
+                        task.type === TYPE.FILE_CHUNK &&
+                        Buffer.isBuffer(task.body) &&
+                        task.body.length >= 16 &&
+                        task.body.slice(0, 16).equals(idBuf)
+                    );
+                }
+            }
             this._sendJson(TYPE.FILE_FIN, { id: fileId, error: 'cancelled' }, 1);
         } else if (this.recvSessions.has(fileId)) {
+            found = true;
             const s = this.recvSessions.get(fileId);
             if (s.fd) try { fs.closeSync(s.fd); } catch (e) { }
             try {
@@ -202,7 +216,10 @@ class FileTransferService extends EventEmitter {
             this.recvSessions.delete(fileId);
             this._sendJson(TYPE.FILE_FIN, { id: fileId, error: 'cancelled' }, 1);
         }
-        this.emit('cancelled', { fileId });
+        if (found) {
+            this.emit('cancelled', { fileId });
+        }
+        return found;
     }
 
     _handleOffer(frame) {

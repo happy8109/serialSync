@@ -805,14 +805,39 @@ class RelayService extends EventEmitter {
         }
     }
 
-    _failAllSubscribers(fileId, errorMsg) {
+    _failAllSubscribers(fileId, errorMsg, { removePart = false } = {}) {
         const entry = this.activePulls.get(fileId);
         this.activePulls.delete(fileId);
         this.pendingRelayPulls.delete(fileId);
 
-        const partPath = this._getPartPath(fileId);
-        if (fs.existsSync(partPath)) {
-            try { fs.unlinkSync(partPath); } catch (e) { /* ignore */ }
+        if (entry) {
+            if (entry.locateTimer) {
+                clearTimeout(entry.locateTimer);
+                entry.locateTimer = null;
+            }
+            if (entry.chunkTimer) {
+                clearTimeout(entry.chunkTimer);
+                entry.chunkTimer = null;
+            }
+            if (entry.partFd !== null && entry.partFd !== undefined) {
+                try { fs.closeSync(entry.partFd); } catch (e) { /* ignore */ }
+                entry.partFd = null;
+            }
+            if (entry.httpReq) {
+                try { entry.httpReq.destroy(); } catch (e) { /* ignore */ }
+                entry.httpReq = null;
+            }
+            if (entry.fileStream) {
+                try { entry.fileStream.destroy(); } catch (e) { /* ignore */ }
+                entry.fileStream = null;
+            }
+        }
+
+        if (removePart) {
+            const partPath = this._getPartPath(fileId);
+            if (fs.existsSync(partPath)) {
+                try { fs.unlinkSync(partPath); } catch (e) { /* ignore */ }
+            }
         }
 
         if (!entry) return;
@@ -829,6 +854,77 @@ class RelayService extends EventEmitter {
                 this.scheduler.enqueue(PT.FILE_RELAY_RESP, 0, body, 1);
             }
         }
+    }
+
+    /**
+     * 取消正在进行的中继文件拉取（覆盖 locating / downloading / downloading_lan）
+     * 保留 .part 临时文件以支持后续断点续传，并清理调度器中未发送的相关请求帧以立即释放带宽
+     * @param {string} fileId
+     * @returns {boolean}
+     */
+    cancelPull(fileId) {
+        const entry = this.activePulls.get(fileId);
+        if (!entry) return false;
+
+        entry.state = 'cancelled';
+
+        if (entry.locateTimer) {
+            clearTimeout(entry.locateTimer);
+            entry.locateTimer = null;
+        }
+        if (entry.chunkTimer) {
+            clearTimeout(entry.chunkTimer);
+            entry.chunkTimer = null;
+        }
+        if (entry.partFd !== null && entry.partFd !== undefined) {
+            try { fs.closeSync(entry.partFd); } catch (e) { /* ignore */ }
+            entry.partFd = null;
+        }
+        if (entry.httpReq) {
+            try { entry.httpReq.destroy(); } catch (e) { /* ignore */ }
+            entry.httpReq = null;
+        }
+        if (entry.fileStream) {
+            try { entry.fileStream.destroy(); } catch (e) { /* ignore */ }
+            entry.fileStream = null;
+        }
+
+        this.activePulls.delete(fileId);
+        this.pendingRelayPulls.delete(fileId);
+
+        let droppedFrames = 0;
+        if (this.scheduler && typeof this.scheduler.drop === 'function') {
+            droppedFrames = this.scheduler.drop((task) => {
+                if (task.type !== PT.FILE_CHUNK_REQ && task.type !== PT.FILE_RELAY_REQ) return false;
+                if (!Buffer.isBuffer(task.body)) return false;
+                try {
+                    let payloadBuf = task.body;
+                    if (RoutePacket.isRoutePacketBuffer(task.body)) {
+                        const pkt = RoutePacket.fromBuffer(task.body);
+                        if (!pkt || !pkt.payload) return false;
+                        payloadBuf = pkt.payload;
+                    }
+                    const payload = JSON.parse(payloadBuf.toString('utf8'));
+                    return payload && payload.fileId === fileId;
+                } catch (e) {
+                    return false;
+                }
+            });
+        }
+
+        relayLogger.info(`[中继] 已停止文件拉取: ${entry.fileName} (${fileId}), 丢弃待发请求帧=${droppedFrames}`);
+
+        for (const sub of entry.subscribers) {
+            if (sub.direction === 'relay') {
+                this._sendToPeer({
+                    action: 'file_pull_resp',
+                    data: { reqId: sub.reqId, fileId, available: false, error: '已取消' }
+                });
+            }
+        }
+
+        this.emit('relay_pull_cancelled', { fileId, resetToAvailable: true });
+        return true;
     }
 
     async requestFilePull(fileId, fileName) {
@@ -959,23 +1055,44 @@ class RelayService extends EventEmitter {
                 }
             }
 
-            // 跨网串口/多跳场景：通过 RouteEngine 分块拉取 (0x52 / 0x53)
+            // 跨网串口/多跳场景：通过 RouteEngine 分块拉取 (0x52 / 0x53)，支持 .part 断点续传
             entry.state = 'downloading';
             entry.holder = holder || (frame.route ? frame.route.src : '*');
             entry.fileSize = fileSize || 0;
-            entry.offset = 0;
             entry.retries = 0;
             entry.startedAt = Date.now();
 
             this._ensureStagingDir();
             const partPath = this._getPartPath(fileId);
-            entry.partFd = fs.openSync(partPath, 'w');
+            const existingSize = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
 
-            relayLogger.info(`[中继] 开始跨网分块拉取: ${entry.fileName} (${entry.fileSize}B) <- ${entry.holder}`);
+            if (existingSize > 0 && existingSize <= entry.fileSize) {
+                entry.offset = existingSize;
+                entry.resumedBytes = existingSize;
+                entry.partFd = fs.openSync(partPath, 'r+');
+                relayLogger.info(`[中继] 命中断点续传缓存: ${entry.fileName} (${existingSize}/${entry.fileSize}B) <- ${entry.holder}`);
+            } else {
+                entry.offset = 0;
+                entry.resumedBytes = 0;
+                entry.partFd = fs.openSync(partPath, 'w');
+                relayLogger.info(`[中继] 开始跨网分块拉取: ${entry.fileName} (${entry.fileSize}B) <- ${entry.holder}`);
+            }
 
-            if (entry.fileSize === 0) {
+            if (entry.offset >= entry.fileSize) {
                 this._finalizeChunkedPull(fileId);
             } else {
+                if (entry.offset > 0) {
+                    const percent = entry.fileSize > 0 ? Math.min(99, Math.round((entry.offset / entry.fileSize) * 100)) : 100;
+                    this.emit('relay_progress', {
+                        fileId,
+                        type: 'receive',
+                        file: entry.fileName,
+                        size: entry.fileSize,
+                        percent,
+                        speed: 0,
+                        status: 'receiving'
+                    });
+                }
                 this._requestNextChunk(fileId);
             }
         } catch (err) {
@@ -1096,6 +1213,7 @@ class RelayService extends EventEmitter {
             entry.offset += chunkBuf.length;
 
             const elapsedSec = Math.max(0.1, (Date.now() - entry.startedAt) / 1000);
+            const transferredBytes = Math.max(0, entry.offset - (entry.resumedBytes || 0));
             const percent = entry.fileSize > 0 ? Math.min(99, Math.round((entry.offset / entry.fileSize) * 100)) : 100;
             this.emit('relay_progress', {
                 fileId,
@@ -1103,7 +1221,7 @@ class RelayService extends EventEmitter {
                 file: entry.fileName,
                 size: entry.fileSize,
                 percent,
-                speed: Math.round(entry.offset / elapsedSec),
+                speed: Math.round(transferredBytes / elapsedSec),
                 status: 'receiving'
             });
 
@@ -1138,7 +1256,7 @@ class RelayService extends EventEmitter {
                 const actualMd5 = await computeFileMd5(partPath);
                 if (actualMd5 !== fileId.toLowerCase()) {
                     relayLogger.error(`[中继] 分块拉取 MD5 校验失败: expected=${fileId}, actual=${actualMd5}`);
-                    this._failAllSubscribers(fileId, 'MD5 校验失败，文件可能已损坏');
+                    this._failAllSubscribers(fileId, 'MD5 校验失败，文件可能已损坏', { removePart: true });
                     return;
                 }
             }
@@ -1258,43 +1376,81 @@ class RelayService extends EventEmitter {
     }
 
     /**
-     * 从 LAN 对端下载文件（先写 .part 临时文件 -> MD5 校验 -> 原子转正进入分站仓库）
+     * 从 LAN 对端下载文件（先写 .part 临时文件 -> MD5 校验 -> 原子转正进入分站仓库，支持 HTTP Range 断点续传）
      */
-    _downloadFromPeer(fileId, fileName, downloadUrl, peerBaseUrl) {
+    _downloadFromPeer(fileId, fileName, downloadUrl, peerBaseUrl, { allowRange = true } = {}) {
         if (!peerBaseUrl) {
             this._failAllSubscribers(fileId, '无法确定对端 HTTP 下载地址');
             return;
         }
-        const fullUrl = `${peerBaseUrl}${downloadUrl}`;
-        relayLogger.info(`[中继] 从 LAN 对端下载文件至分站缓存: ${fullUrl}`);
+        const entry = this.activePulls.get(fileId);
+        if (entry && entry.state === 'cancelled') return;
 
+        const fullUrl = `${peerBaseUrl}${downloadUrl}`;
         this._ensureStagingDir();
         const partPath = this._getPartPath(fileId);
         const stagingPath = this._getStagingPath(fileId);
-        const fileStream = fs.createWriteStream(partPath);
+        const existingSize = (allowRange && fs.existsSync(partPath)) ? fs.statSync(partPath).size : 0;
+        const headers = existingSize > 0 ? { Range: `bytes=${existingSize}-` } : {};
 
-        http.get(fullUrl, (res) => {
-            if (res.statusCode !== 200) {
+        relayLogger.info(`[中继] 从 LAN 对端下载文件至分站缓存: ${fullUrl}${existingSize > 0 ? ` (Range from ${existingSize}B)` : ''}`);
+
+        const isCancelled = () => !this.activePulls.has(fileId) || (entry && entry.state === 'cancelled');
+
+        const req = http.get(fullUrl, { headers }, (res) => {
+            if (isCancelled()) {
+                res.resume();
+                return;
+            }
+
+            if (res.statusCode === 416 && allowRange) {
+                res.resume();
+                if (fs.existsSync(partPath)) {
+                    try { fs.unlinkSync(partPath); } catch (e) { /* ignore */ }
+                }
+                this._downloadFromPeer(fileId, fileName, downloadUrl, peerBaseUrl, { allowRange: false });
+                return;
+            }
+
+            if (res.statusCode !== 200 && res.statusCode !== 206) {
                 relayLogger.error(`[中继] 下载失败: HTTP ${res.statusCode}`);
-                fileStream.close();
+                res.resume();
                 this._failAllSubscribers(fileId, `HTTP ${res.statusCode}`);
                 return;
             }
+
+            const flags = res.statusCode === 206 ? 'a' : 'w';
+            const fileStream = fs.createWriteStream(partPath, { flags });
+            if (entry) {
+                entry.fileStream = fileStream;
+            }
+
+            fileStream.on('error', (err) => {
+                if (isCancelled()) return;
+                relayLogger.error(`[中继] LAN 下载写入错误: ${err.message}`);
+                fileStream.close();
+                this._failAllSubscribers(fileId, err.message);
+            });
 
             res.pipe(fileStream);
 
             fileStream.on('finish', async () => {
                 fileStream.close();
+                if (entry) entry.fileStream = null;
+                if (isCancelled()) return;
+
                 try {
                     if (/^[a-f0-9]{32}$/i.test(fileId)) {
                         const actualMd5 = await computeFileMd5(partPath);
+                        if (isCancelled()) return;
                         if (actualMd5 !== fileId.toLowerCase()) {
                             relayLogger.error(`[中继] MD5 校验失败: expected=${fileId}, actual=${actualMd5}`);
-                            this._failAllSubscribers(fileId, 'MD5 校验失败，文件已损坏');
+                            this._failAllSubscribers(fileId, 'MD5 校验失败，文件已损坏', { removePart: true });
                             return;
                         }
                     }
 
+                    if (isCancelled()) return;
                     fs.renameSync(partPath, stagingPath);
                     relayLogger.info(`[中继] 分站缓存原子落盘完成: ${stagingPath}`);
 
@@ -1308,13 +1464,25 @@ class RelayService extends EventEmitter {
 
                     this._completeAllSubscribers(fileId, fileName, stagingPath);
                 } catch (err) {
+                    if (isCancelled()) return;
                     relayLogger.error(`[中继] 分站缓存校验/落盘失败: ${err.message}`);
                     this._failAllSubscribers(fileId, err.message);
                 }
             });
-        }).on('error', (err) => {
+        });
+
+        if (entry) {
+            entry.httpReq = req;
+        }
+
+        req.on('error', (err) => {
+            if (entry) entry.httpReq = null;
+            if (isCancelled()) return;
             relayLogger.error(`[中继] LAN 下载错误: ${err.message}`);
-            fileStream.close();
+            if (entry && entry.fileStream) {
+                try { entry.fileStream.destroy(); } catch (e) { /* ignore */ }
+                entry.fileStream = null;
+            }
             this._failAllSubscribers(fileId, err.message);
         });
     }
@@ -1365,8 +1533,9 @@ class RelayService extends EventEmitter {
             }
         }
 
-        // 3. 回退：在 received 目录中按文件名查找
-        if (fileName) {
+        // 3. 回退：仅对非 MD5 的旧版 fileId 允许在 received 目录中按文件名查找，避免同名异内容文件误命中
+        const isMd5FileId = typeof fileId === 'string' && /^[a-f0-9]{32}$/i.test(fileId);
+        if (fileName && !isMd5FileId) {
             const filePath = path.join(this.receivedDir, fileName);
             if (fs.existsSync(filePath)) {
                 return filePath;

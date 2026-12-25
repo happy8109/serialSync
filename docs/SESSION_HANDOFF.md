@@ -6,13 +6,20 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
-- **当前版本基准**：`3.0.21`
+- **当前版本基准**：`3.0.22`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性修复与增强：聊天区文件拉取支持立即停止释放带宽、断点续传与同名缓存防误命中 (v3.0.22)]
+- **改造概述**：
+  - **调度器队列丢弃与即时释放带宽（[PacketScheduler.js](file:///e:/nodejs/serialSync/src/core/transport/PacketScheduler.js)、[FileTransferService.js](file:///e:/nodejs/serialSync/src/core/services/FileTransferService.js)）**：`PacketScheduler` 新增 `drop(predicate)` 清理各优先级队列中待发帧；`FileTransferService.cancel()` 仅在实际命中会话时返回 `true` 并触发 `cancelled`，取消发送时同步丢弃队列内对应 `FILE_CHUNK (0x22)` 帧。
+  - **中继拉取全状态停止、断点续传与缓存防误命中（[RelayService.js](file:///e:/nodejs/serialSync/src/core/services/RelayService.js)）**：新增 `cancelPull(fileId)` 覆盖 `locating` / `downloading` / `downloading_lan` 状态，销毁定时器/文件句柄/HTTP 流、保留 `.part` 并调用 `scheduler.drop()` 清除待发 `FILE_CHUNK_REQ` / `FILE_RELAY_REQ` 请求帧；`_failAllSubscribers()` 统一清理句柄且仅在 MD5 校验失败时传 `{ removePart: true }` 删旧缓存；跨网分块拉取支持 `.part` 续传并修正增量速率计算，LAN HTTP 下载支持 `Range` 续传（`206`/`200`/`416`）与取消回调守卫；`_findLocalFile()` 对 MD5 格式 `fileId` 跳过按文件名回退查找 `received/`，避免同名异内容旧文件误命中。
+  - **事件接线与错误透传（[AppController.js](file:///e:/nodejs/serialSync/src/core/interface/AppController.js)、[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)）**：`AppController` 转发 `relay_pull_cancelled` 为 `cancelled` 且 `cancelFileTransfer()` 优先调度 `relayService.cancelPull()`；`ApiServer` 广播 `error` 时保留 `fileId`。
+  - **前端气泡交互精简（[WebSocketService.jsx](file:///e:/nodejs/serialSync/src/web/src/services/WebSocketService.jsx)、[FileBubble.jsx](file:///e:/nodejs/serialSync/src/web/src/features/chat/FileBubble.jsx)）**：收到 `resetToAvailable` 取消事件后将气泡重置回 `relay_available`；移除暂停/恢复按钮，在 `pulling` / `receiving` / `sending` 状态统一保留停止按钮，并在 `relay_available` 及 `!isLocal && status === 'failed'` 时显示「拉取文件 / 重新拉取」。
 
 ### [阶段性增强：API 服务列表按目标主机 IP 分组与节点 IP 展示 (v3.0.21)]
 - **改造概述**：
@@ -142,6 +149,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-25 | 3.0.22 | fix | 修复聊天区文件拉取无法停止的问题，新增队列帧丢弃即时释放带宽、跨网/LAN .part 断点续传、精简气泡停止交互并消除 MD5 寻址按文件名误命中隐患 |
 | 2026-12-23 | 3.0.21 | feat | API 服务列表支持按目标主机 IP 分组（单 IP 自动省略冗余嵌套），远程节点组头展示局域网 IP 并在 IP 变更时自动重播服务列表 |
 | 2026-12-23 | 3.0.20 | feat | 统一本机局域网 IP 解析并应用于在线节点回环 IP 转换，设置弹窗新增 identity.localIp 手动指定与热更新 |
 | 2026-12-23 | 3.0.19 | feat | 虚拟端口透明代理转发兜底补全 X-Forwarded-For 来源 IP |

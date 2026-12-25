@@ -229,10 +229,18 @@ const WebSocketService = () => {
                             addLog({ timestamp: Date.now(), level: 'error', tag: data.fileId ? 'FILE' : 'SYSTEM', message: data.message });
                             break;
                         case 'cancelled':
-                            updateTransfer(data.fileId, {
-                                status: 'failed',
-                                error: '已取消'
-                            });
+                            if (data?.resetToAvailable) {
+                                updateTransfer(data.fileId, {
+                                    status: 'relay_available',
+                                    speed: 0,
+                                    error: null
+                                });
+                            } else {
+                                updateTransfer(data.fileId, {
+                                    status: 'failed',
+                                    error: '已取消'
+                                });
+                            }
                             addLog({ timestamp: Date.now(), level: 'warn', tag: 'FILE', message: `Transfer cancelled: ${data.fileId}` });
                             break;
                         case 'sync_discovery':
