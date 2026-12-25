@@ -64,14 +64,18 @@ if (isProduction && !isChild) {
     const ApiServer = require('./ApiServer');
     const config = require('config');
 
-    const args = process.argv.slice(2).filter(a => a !== '--production');
+    const isDevMode = process.argv.includes('--dev');
+    const args = process.argv.slice(2).filter(a => a !== '--production' && a !== '--dev');
     const serialPortArg = args[0];
     const httpPortArg = args[1];
 
     const port = httpPortArg || process.env.API_PORT || process.env.PORT || (config.has('server.port') ? config.get('server.port') : 3003);
 
-    const server = new ApiServer(port);
-    server.start();
+    const server = new ApiServer(port, { devMode: isDevMode });
+    server.start().catch((err) => {
+        console.error(`[ApiServer] 启动失败: ${err.message}`);
+        process.exit(1);
+    });
 
     // 自动连接逻辑
     const autoConnect = async () => {
@@ -100,12 +104,27 @@ if (isProduction && !isChild) {
 
     setTimeout(autoConnect, 1000);
 
-    // 优雅退出
-    process.on('SIGINT', async () => {
+    // 优雅退出（确保 nodemon 热重启时串口、Vite 与端口干净释放）
+    let shuttingDown = false;
+    const shutdown = async () => {
+        if (shuttingDown) return;
+        shuttingDown = true;
         console.log('Stopping server...');
-        if (server.controller) {
-            await server.controller.disconnect();
+        try {
+            if (server.controller) {
+                await server.controller.disconnect();
+            }
+        } catch (err) {
+            console.error(`Disconnect error: ${err.message}`);
+        }
+        try {
+            await server.stop();
+        } catch (err) {
+            console.error(`Stop server error: ${err.message}`);
         }
         process.exit(0);
-    });
+    };
+
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
 }

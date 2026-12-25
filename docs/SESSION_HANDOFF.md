@@ -6,13 +6,19 @@
 
 ## 📌 当前进行中任务基准 (Active Context)
 - **当前核心主线**：TCP 隧道发布/订阅统一重构、居中双 Tab 布局重构与交互精修、系统设置管理密码保护、服务端聊天记录持久化分页与在线节点人员列表
-- **当前版本基准**：`3.0.22`
+- **当前版本基准**：`3.0.23`
 - **当前分支状态**：`main`
 
 ---
 
 ## 🎯 核心业务与功能最新里程碑 (Core Feature Baseline)
 > **说明**：记录最近一次核心业务功能演进的物理提交与资产清单，供新会话启动时 100% 无损还原业务上下文。辅助性的文档/工作流变更不得覆写此处内容。
+
+### [阶段性演进：统一工作区 npm 运维命令并落地单进程同端口 Vite HMR 开发模式 (v3.0.23)]
+- **改造概述**：
+  - **单进程内嵌 Vite HMR 中间件（[ApiServer.js](file:///e:/nodejs/serialSync/src/server/ApiServer.js)、[index.js](file:///e:/nodejs/serialSync/src/server/index.js)）**：`ApiServer` 支持 `{ devMode }` 选项，`upgrade` 事件放行 `vite-hmr` 协议，`async start()` 在开发态通过 `createRequire` 加载 `src/web` 的 `vite` 并以 `middlewareMode` + 复用 `this.server` 的 HMR 挂载，与生产共用同一 `server.port`（默认 `3003`）；新增 `async stop()` 与统一 `SIGINT`/`SIGTERM` 优雅退出链路，确保 `nodemon` 热重启时串口、Vite 与端口干净释放。
+  - **修复根目录启动下 Tailwind / PostCSS 路径解析（[postcss.config.js](file:///e:/nodejs/serialSync/src/web/postcss.config.js)、[tailwind.config.js](file:///e:/nodejs/serialSync/src/web/tailwind.config.js)）**：改用 `fileURLToPath(import.meta.url)` 绝对路径定位 `tailwind.config.js` 与 `content` 扫描范围（`/` 归一化兼容 Windows glob）。
+  - **统一 npm 运维命令与文档（[package.json](file:///e:/nodejs/serialSync/package.json)、[README.md](file:///e:/nodejs/serialSync/README.md)）**：`dev` 改为 `nodemon --watch src --ignore src/web --delay 500ms src/server/index.js --dev`，`start` 改为 `node src/server/index.js --production`，补齐 `pm2:start` / `pm2:restart` / `pm2:stop` / `pm2:delete` / `pm2:logs`，移除旧 `prod` / `deploy` / `app` 命令并同步更新 `README.md`。
 
 ### [阶段性修复与增强：聊天区文件拉取支持立即停止释放带宽、断点续传与同名缓存防误命中 (v3.0.22)]
 - **改造概述**：
@@ -149,6 +155,7 @@
 ## 📜 历史交接归档流水 (Archive History)
 | 日期 | 版本 | 类型 | 关键成果概述 |
 | :--- | :--- | :--- | :--- |
+| 2026-12-25 | 3.0.23 | feat | 统一 npm 运维命令（新增 dev/pm2:start|restart|stop|delete|logs，移除 prod/deploy/app），ApiServer 内嵌 Vite HMR 实现单进程同端口开发模式并修复 Tailwind/PostCSS 路径解析 |
 | 2026-12-25 | 3.0.22 | fix | 修复聊天区文件拉取无法停止的问题，新增队列帧丢弃即时释放带宽、跨网/LAN .part 断点续传、精简气泡停止交互并消除 MD5 寻址按文件名误命中隐患 |
 | 2026-12-23 | 3.0.21 | feat | API 服务列表支持按目标主机 IP 分组（单 IP 自动省略冗余嵌套），远程节点组头展示局域网 IP 并在 IP 变更时自动重播服务列表 |
 | 2026-12-23 | 3.0.20 | feat | 统一本机局域网 IP 解析并应用于在线节点回环 IP 转换，设置弹窗新增 identity.localIp 手动指定与热更新 |

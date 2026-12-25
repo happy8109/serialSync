@@ -11,16 +11,19 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { createRequire } = require('module');
 const AppController = require('../core/interface/AppController');
 const { logger } = require('../utils/logger');
 const { getLocalLanIp } = require('../utils/osUtils');
 
 class ApiServer {
-    constructor(port) {
+    constructor(port, options = {}) {
         if (!port) {
             throw new Error('ApiServer: Port is required');
         }
         this.port = port;
+        this.devMode = Boolean(options.devMode);
+        this.viteServer = null;
         this.app = express();
         this.server = http.createServer(this.app);
         this.wss = new WebSocket.Server({ noServer: true });
@@ -741,8 +744,11 @@ class ApiServer {
             });
         });
 
-        // 监听 HTTP Server Upgrade 事件以分流 /relay WebSocket 连接
+        // 监听 HTTP Server Upgrade 事件以分流 Vite HMR、/relay 与业务 WebSocket 连接
         this.server.on('upgrade', (request, socket, head) => {
+            if (request.headers['sec-websocket-protocol'] === 'vite-hmr') {
+                return;
+            }
             const pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
 
             if (pathname === '/relay') {
@@ -867,17 +873,62 @@ class ApiServer {
         }, 1000);
     }
 
-    start() {
-        // 生产模式 SPA 兜底：所有未匹配的路由返回 index.html（支持前端路由）
-        if (this._servingStatic) {
+    async start() {
+        if (this.devMode) {
+            const webDir = path.join(__dirname, '..', 'web');
+            const webRequire = createRequire(path.join(webDir, 'package.json'));
+            const { createServer } = webRequire('vite');
+            this.viteServer = await createServer({
+                root: webDir,
+                configFile: path.join(webDir, 'vite.config.js'),
+                appType: 'spa',
+                server: {
+                    middlewareMode: true,
+                    hmr: {
+                        server: this.server
+                    }
+                }
+            });
+            this.app.use(this.viteServer.middlewares);
+            this.logger.info(`开发模式：已内嵌挂载 Vite HMR 中间件 (${webDir})`);
+        } else if (this._servingStatic) {
+            // 生产模式 SPA 兜底：所有未匹配的路由返回 index.html（支持前端路由）
             const distPath = path.join(__dirname, '..', 'web', 'dist');
             this.app.get('*', (req, res) => {
                 res.sendFile(path.join(distPath, 'index.html'));
             });
         }
 
-        this.server.listen(this.port, () => {
-            this.logger.info(`API Server running on http://localhost:${this.port}`);
+        await new Promise((resolve, reject) => {
+            const onError = (err) => {
+                this.server.off('listening', onListening);
+                reject(err);
+            };
+            const onListening = () => {
+                this.server.off('error', onError);
+                this.logger.info(`API Server running on http://localhost:${this.port}`);
+                resolve();
+            };
+            this.server.once('error', onError);
+            this.server.once('listening', onListening);
+            this.server.listen(this.port);
+        });
+    }
+
+    async stop() {
+        if (this.viteServer) {
+            try {
+                await this.viteServer.close();
+            } catch (err) {
+                this.logger.warn(`关闭 Vite 开发服务失败: ${err.message}`);
+            }
+            this.viteServer = null;
+        }
+        await new Promise((resolve) => {
+            if (!this.server || !this.server.listening) {
+                return resolve();
+            }
+            this.server.close(() => resolve());
         });
     }
 }

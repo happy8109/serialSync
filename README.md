@@ -44,32 +44,34 @@ npm install
 > 授权后需**重新登录**（或重启系统）使组权限全局生效；若仅在当前终端临时验证，可执行 `newgrp dialout`。
 
 ### 模式一：开发模式 (日常开发调试)
-后端 + Vite 前端热更新，改代码即时生效。
+单进程内嵌 Vite HMR 中间件，前后端共用生产端口（默认 `3003`），支持前端热更新与后端自动重启。
 ```bash
-npm run app
+npm run dev
 ```
-- Web UI: `http://localhost:5173`
-- API 端口与 Web 端口分离，支持 Vite HMR
+- 访问地址：`http://localhost:3003`（与 `config/default.json` 中 `server.port` 保持一致）
+- 修改前端（`src/web/`）触发 Vite HMR 毫秒级热更新，不重启串口连接
+- 修改后端（`src/` 下除 `src/web/` 外文件）由 `nodemon` 自动重启服务
 
 ### 模式二：裸机生产运行 (无需 PM2)
 构建前端后直接启动后端（后端自动托管构建产物）。
 ```bash
 npm run build   # 构建前端 (代码更新后执行一次)
-npm run prod    # 启动生产服务 (秒开)
+npm start       # 启动生产服务 (秒开)
 ```
-- 仅占用一个端口（默认 3003），API + 前端静态资源统一托管
+- 仅占用一个端口（默认 `3003`），API + 前端静态资源统一托管
 - 适合不想引入额外工具的简易部署
 
 ### 模式三：PM2 生产部署 (推荐)
 交给 PM2 管理，支持自动重启、日志轮转、开机启动。
 ```bash
-npm run build                    # 构建前端 (代码更新后执行一次)
-npm run deploy                   # 启动 PM2
-pm2 status                      # 查看状态
-pm2 logs serialsync             # 查看日志
-pm2 restart serialsync          # 重启 (无需重新 build)
-pm2 stop serialsync             # 停止
-pm2 startup                     # 设置开机自启
+npm run build        # 构建前端 (代码更新后执行一次)
+npm run pm2:start    # 启动 PM2
+pm2 status           # 查看状态
+npm run pm2:logs     # 查看实时日志
+npm run pm2:restart  # 重启 (无需重新 build)
+npm run pm2:stop     # 停止
+npm run pm2:delete   # 停止并移除 PM2 托管进程
+pm2 startup          # 设置开机自启
 ```
 
 ### 环境清理
